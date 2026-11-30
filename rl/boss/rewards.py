@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from rl.boss.sim import BossStepEvents
 
-REWARD_REVISION = "boss-reward-004"
+REWARD_REVISION = "boss-reward-005"
 
 
 @dataclass(frozen=True)
@@ -17,10 +17,13 @@ class BossRewardWeights:
     target_perfect_guarded: float = -0.20
     boss_stunned: float = -0.35
     whiff_attack: float = -0.15
+    wasted_defense: float = -0.15
+    gap_close_bonus: float = 0.40
     invalid_action: float = -0.25
     repeated_action: float = -0.05
     repeated_action_penalty_cap: int = 5
     decision_step: float = -0.01
+    lock_tick_step: float = -0.002
     victory: float = 10.0
     defeat: float = -10.0
     timeout: float = -1.5
@@ -37,9 +40,12 @@ REWARD_STYLE_PRESETS: dict[str, BossRewardWeights] = {
         target_perfect_guarded=-0.15,
         boss_stunned=-0.30,
         whiff_attack=-0.20,
+        wasted_defense=-0.20,
+        gap_close_bonus=0.50,
         invalid_action=-0.25,
         repeated_action=-0.05,
         decision_step=-0.02,
+        lock_tick_step=-0.003,
         victory=12.0,
         defeat=-9.0,
         timeout=-3.0,
@@ -53,9 +59,12 @@ REWARD_STYLE_PRESETS: dict[str, BossRewardWeights] = {
         target_perfect_guarded=-0.30,
         boss_stunned=-0.50,
         whiff_attack=-0.20,
+        wasted_defense=-0.12,
+        gap_close_bonus=0.30,
         invalid_action=-0.25,
         repeated_action=-0.05,
         decision_step=-0.005,
+        lock_tick_step=-0.0015,
         victory=10.0,
         defeat=-12.0,
         timeout=-1.0,
@@ -79,7 +88,9 @@ def compute_reward(
     terms = {
         "damage_dealt": events.damage_dealt * w.damage_dealt,
         "damage_received": events.damage_received * w.damage_received,
-        "decision_step": w.decision_step,
+        "decision_step": (
+            w.lock_tick_step if events.result == "state_locked" else w.decision_step
+        ),
     }
     if events.successful_dodge:
         terms["successful_dodge"] = w.successful_dodge
@@ -91,6 +102,10 @@ def compute_reward(
         terms["target_perfect_guarded"] = w.target_perfect_guarded
     if events.boss_stunned:
         terms["boss_stunned"] = w.boss_stunned
+    if events.closed_gap > 0.0:
+        terms["gap_close"] = events.closed_gap * w.gap_close_bonus
+    if events.wasted_defense:
+        terms["wasted_defense"] = w.wasted_defense
     if events.result == "accepted_miss":
         terms["whiff_attack"] = w.whiff_attack
     if not events.accepted and events.result != "state_locked":

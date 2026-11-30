@@ -48,7 +48,7 @@ def test_observation_and_reward_terms_are_explicit() -> None:
     assert isinstance(reward, float)
     assert not (terminated and truncated)
     assert info["schema_version"] == SCHEMA_VERSION
-    assert info["simulation_revision"] == "boss-sim-006"
+    assert info["simulation_revision"] == "boss-sim-007"
     assert info["episode_seed"] == 3
     assert info["episode_seed_strategy"] == "gym_rng_per_episode_v1"
     assert info["accepted"] is True

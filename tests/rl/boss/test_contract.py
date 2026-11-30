@@ -73,6 +73,12 @@ def test_action_availability_tracks_unconfigured_busy_stun_and_cooldown() -> Non
     assert sim.state.observation()[20] == 0.0
     assert make_action_mask(sim.state.observation())[BossAction.DODGE] is False
 
+    sim.state.normalized_distance = 0.09
+    assert sim.state.is_action_available(BossAction.PURSUE) is False
+    assert sim.state.observation()[21] == 0.0
+    assert make_action_mask(sim.state.observation())[BossAction.PURSUE] is False
+    sim.state.normalized_distance = 0.35
+
     sim.state.boss_stunned_steps = 2
     assert sim.state.observation()[17:] == (0.0,) * len(BossAction)
     assert make_action_mask(sim.state.observation()) == (True,) * len(BossAction)
@@ -122,7 +128,7 @@ def test_repeated_action_penalty_is_capped() -> None:
         repeat_count=100,
     )
     _, terms = compute_reward(events, terminal_reason=None, weights=weights)
-    assert REWARD_REVISION == "boss-reward-004"
+    assert REWARD_REVISION == "boss-reward-005"
     assert terms["repeated_action"] == pytest.approx(
         weights.repeated_action * weights.repeated_action_penalty_cap
     )
@@ -235,7 +241,7 @@ def test_evaluation_reports_defense_metrics_by_profile() -> None:
         base_seed=21,
     )
     assert report.episodes == 6
-    assert report.simulation_revision == SIMULATION_REVISION == "boss-sim-006"
+    assert report.simulation_revision == SIMULATION_REVISION == "boss-sim-007"
     assert set(report.results_by_profile) == {"aggressive", "defensive", "evasive"}
     assert set(report.metrics_by_profile) == {"aggressive", "defensive", "evasive"}
     assert all(metrics.episodes == 2 for metrics in report.metrics_by_profile.values())

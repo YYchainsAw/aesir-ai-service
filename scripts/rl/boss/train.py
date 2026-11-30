@@ -75,7 +75,7 @@ def parse_args() -> argparse.Namespace:
         help="continue training from an existing MaskablePPO .zip checkpoint",
     )
     parser.add_argument("--out", type=Path, default=Path("models/rl/boss"))
-    parser.add_argument("--name", default="ppo_boss_schema_v4_sim006")
+    parser.add_argument("--name", default="ppo_boss_schema_v4_sim007")
     return parser.parse_args()
 
 

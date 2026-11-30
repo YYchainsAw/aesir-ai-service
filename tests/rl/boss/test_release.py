@@ -15,13 +15,13 @@ def _artifact(tmp_path, monkeypatch):
     model.write_bytes(b"pinned synthetic archive; never deserialized")
     selection = {
         "artifact_type": "frozen_boss_policy", "schema_version": 4,
-        "simulation_revision": "boss-sim-006", "reward_revision": "boss-reward-004",
+        "simulation_revision": "boss-sim-007", "reward_revision": "boss-reward-005",
         "source_seed": descriptor["source_seed"], "source_model": "models/source.zip",
         "sha256": sha256(model.read_bytes()).hexdigest(),
     }
     training = {
-        "schema_version": 4, "simulation_revision": "boss-sim-006",
-        "reward_revision": "boss-reward-004", "seed": descriptor["source_seed"],
+        "schema_version": 4, "simulation_revision": "boss-sim-007",
+        "reward_revision": "boss-reward-005", "seed": descriptor["source_seed"],
         "model": "models/source.zip", "feature_names": list(FEATURE_NAMES),
         "actions": {action.name: int(action) for action in BossAction},
     }
@@ -91,7 +91,7 @@ def test_frozen_default_path_uses_executable_bundle(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "boss-policy.exe"))
     assert release.default_model_path() == (
-        tmp_path / "models/rl/boss/deployment/boss_policy_schema_v4_sim006.zip")
+        tmp_path / "models/rl/boss/deployment/boss_policy_schema_v4_sim007.zip")
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "::", "118.89.95.228", "localhost", "example.com"])

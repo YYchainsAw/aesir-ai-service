@@ -10,7 +10,7 @@ import random
 
 from rl.boss.contract import BossAction, make_observation
 
-SIMULATION_REVISION = "boss-sim-006"
+SIMULATION_REVISION = "boss-sim-007"
 
 MAX_RELEVANT_DISTANCE_CM = 2000.0
 DISTANCE_TREND_SCALE_NORM = 0.20  # 2 * 200cm / 2000cm = 0.20 (UAesirBossObservationComponent)
@@ -161,6 +161,7 @@ class BossSimConfig:
     area_skill_range: float = 0.175
     gap_closer_range: float = 0.45
     gap_closer_stopping_distance: float = 0.085
+    pursue_min_distance: float = 0.10
     pursue_acceptance_radius: float = 0.095
     pursue_step_distance: float = 0.065  # 520 cm/s * 0.25s / 2000 cm
     pursue_timeout_steps: int = 16
@@ -232,6 +233,9 @@ class BossCombatState:
         if action == BossAction.USE_ABILITY:
             # BP_AesirBossAIController leaves UseAbility unconfigured.
             return False
+        if action == BossAction.PURSUE and self.normalized_distance <= 0.10:
+            # Mirror UE ValidateAction: block no-op Pursue inside melee acceptance range.
+            return False
         if self.boss_dead or self.boss_stunned or self.boss_busy:
             return False
         if (
@@ -288,6 +292,8 @@ class BossStepEvents:
     interrupted_target: bool = False
     target_perfect_guarded: bool = False
     boss_stunned: bool = False
+    closed_gap: float = 0.0
+    wasted_defense: bool = False
     repeat_count: int = 1
     reward_terms: dict[str, float] = field(default_factory=dict)
 
@@ -310,6 +316,7 @@ class BossPolicySim:
         self._rng = random.Random(seed)
         self._attack_scale = 1.0
         self._approach_scale = 1.0
+        self._passive_episode = False
         self.state = self._make_initial_state()
 
     @property
@@ -318,11 +325,17 @@ class BossPolicySim:
 
     def _make_initial_state(self) -> BossCombatState:
         if self._randomize_episode:
-            initial_dist = self._rng.uniform(0.14, 0.65)
-            self._attack_scale = self._rng.uniform(0.85, 1.15)
-            self._approach_scale = self._rng.uniform(0.85, 1.15)
+            initial_dist = self._rng.uniform(0.085, 0.60)
+            self._passive_episode = self._rng.random() < 0.15
+            if self._passive_episode:
+                self._attack_scale = 0.0
+                self._approach_scale = 0.0
+            else:
+                self._attack_scale = self._rng.uniform(0.85, 1.15)
+                self._approach_scale = self._rng.uniform(0.85, 1.15)
         else:
             initial_dist = 0.35
+            self._passive_episode = False
             self._attack_scale = 1.0
             self._approach_scale = 1.0
         return BossCombatState(normalized_distance=initial_dist)
@@ -355,6 +368,7 @@ class BossPolicySim:
         had_global_cd = state.global_attack_cooldown_steps > 0
         was_stunned = state.boss_stunned
         was_busy = state.boss_busy
+        target_attacking_before = state.target_attacking
 
         events = BossStepEvents(action=action)
         player_strike_ready = self._advance_player_windup_and_timers()
@@ -371,7 +385,11 @@ class BossPolicySim:
             events.result = "cooldown"
         else:
             self._track_repetition(action, events)
-            self._start_boss_action(action, events)
+            self._start_boss_action(
+                action,
+                events,
+                target_attacking_before=target_attacking_before,
+            )
 
         self._tick_active_boss_action(events)
         if player_strike_ready:
@@ -424,6 +442,11 @@ class BossPolicySim:
             self._record_player_samples(state)
             return
 
+        if self._passive_episode:
+            state.target_attacking = False
+            self._record_player_samples(state)
+            return
+
         if state.target_guard_broken_steps > 0 or state.target_hitstun_steps > 0:
             state.target_attacking = False
             self._record_player_samples(state)
@@ -449,10 +472,16 @@ class BossPolicySim:
             return
 
         if state.normalized_distance > profile.preferred_distance:
-            approach = profile.approach_per_step * self._approach_scale
-            state.normalized_distance = max(
-                0.08, state.normalized_distance - approach
-            )
+            if (
+                not self._randomize_episode
+                or state.normalized_distance <= 0.22
+                or self._rng.random() < 0.50
+            ):
+                approach = profile.approach_per_step * self._approach_scale
+                state.normalized_distance = max(
+                    0.08,
+                    state.normalized_distance - approach,
+                )
 
         if state.normalized_distance <= profile.attack_range:
             roll = self._rng.random()
@@ -489,11 +518,17 @@ class BossPolicySim:
             float(state.target_dodging),
         )
 
-    def _start_boss_action(self, action: BossAction, events: BossStepEvents) -> None:
+    def _start_boss_action(
+        self,
+        action: BossAction,
+        events: BossStepEvents,
+        *,
+        target_attacking_before: bool = False,
+    ) -> None:
         state = self.state
 
         if action == BossAction.PURSUE:
-            if state.normalized_distance <= self.config.pursue_acceptance_radius:
+            if state.normalized_distance <= self.config.pursue_min_distance:
                 events.result = "already_at_goal"
                 return
             state.active_action = BossAction.PURSUE
@@ -506,6 +541,12 @@ class BossPolicySim:
             if state.normalized_distance >= 0.90:
                 events.result = "already_at_goal"
                 return
+            if (
+                not target_attacking_before
+                and state.normalized_distance > 0.22
+                and state.boss_health_ratio > 0.35
+            ):
+                events.wasted_defense = True
             state.active_action = BossAction.DISENGAGE
             state.active_elapsed_steps = 0
             state.active_total_steps = self.config.disengage_duration_steps
@@ -514,6 +555,8 @@ class BossPolicySim:
             return
 
         if action == BossAction.DEFEND:
+            if not target_attacking_before and state.normalized_distance > 0.18:
+                events.wasted_defense = True
             state.active_action = BossAction.DEFEND
             state.active_elapsed_steps = 0
             state.active_total_steps = self.config.defend_duration_steps
@@ -522,6 +565,12 @@ class BossPolicySim:
             return
 
         if action == BossAction.DODGE:
+            if (
+                not target_attacking_before
+                and state.normalized_distance > 0.22
+                and state.boss_health_ratio > 0.35
+            ):
+                events.wasted_defense = True
             state.active_action = BossAction.DODGE
             state.active_elapsed_steps = 0
             state.active_total_steps = self.config.dodge_duration_steps
@@ -558,10 +607,13 @@ class BossPolicySim:
         step_idx = state.active_elapsed_steps
 
         if active == BossAction.PURSUE:
+            d_prev = state.normalized_distance
             state.normalized_distance = max(
                 0.08,
                 state.normalized_distance - self.config.pursue_step_distance,
             )
+            if d_prev > 0.12:
+                events.closed_gap += max(0.0, d_prev - state.normalized_distance)
             if (
                 state.normalized_distance <= self.config.pursue_acceptance_radius
                 or step_idx >= state.active_total_steps
@@ -595,6 +647,7 @@ class BossPolicySim:
         spec = ATTACK_SPECS[active]
         if active == BossAction.GAP_CLOSER_SKILL and 1 <= step_idx <= 4:
             if not state.active_missed_launch and state.normalized_distance > self.config.gap_closer_stopping_distance:
+                d_prev = state.normalized_distance
                 dash_step = min(
                     0.10,
                     state.normalized_distance - self.config.gap_closer_stopping_distance,
@@ -603,6 +656,8 @@ class BossPolicySim:
                     self.config.gap_closer_stopping_distance,
                     state.normalized_distance - dash_step,
                 )
+                if d_prev > 0.12:
+                    events.closed_gap += max(0.0, d_prev - state.normalized_distance)
 
         if step_idx in spec.hit_steps:
             if spec.root_motion_advance_per_hit > 0.0:

@@ -57,7 +57,7 @@ class RuleBossPolicy:
         if 0.175 < d <= 0.45 and self._ready(state, BossAction.GAP_CLOSER_SKILL):
             return BossAction.GAP_CLOSER_SKILL
 
-        if d > self.config.pursue_acceptance_radius:
+        if d > self.config.pursue_min_distance and self._ready(state, BossAction.PURSUE):
             return BossAction.PURSUE
 
         if self._ready(state, BossAction.DEFEND):
