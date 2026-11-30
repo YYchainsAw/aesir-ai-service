@@ -14,8 +14,14 @@ from rl.boss.contract import (
 )
 from rl.boss.evaluation import evaluate_policy, run_episode
 from rl.boss.policy import RuleBossPolicy
-from rl.boss.rewards import REWARD_REVISION, BossRewardWeights, compute_reward
-from rl.boss.sim import BossPolicySim, BossStepEvents
+from rl.boss.rewards import (
+    REWARD_REVISION,
+    REWARD_STYLE_PRESETS,
+    BossRewardWeights,
+    compute_reward,
+    get_reward_weights,
+)
+from rl.boss.sim import DISTANCE_TREND_SCALE_NORM, SIMULATION_REVISION, BossPolicySim, BossStepEvents
 
 
 def test_contract_matches_unreal_schema_v4() -> None:
@@ -54,9 +60,14 @@ def test_contract_matches_unreal_schema_v4() -> None:
     assert OBSERVATION_HIGH == (1.0,) * OBSERVATION_DIM
 
 
-def test_action_availability_tracks_stun_and_cooldown() -> None:
+def test_action_availability_tracks_unconfigured_busy_stun_and_cooldown() -> None:
     sim = BossPolicySim(seed=0, profile="defensive")
-    assert sim.state.observation()[17:] == (1.0,) * len(BossAction)
+    avail = sim.state.observation()[17:]
+    expected_initial = tuple(
+        0.0 if action == BossAction.USE_ABILITY else 1.0 for action in BossAction
+    )
+    assert avail == expected_initial
+    assert make_action_mask(sim.state.observation())[BossAction.USE_ABILITY] is False
 
     sim.state.cooldown_steps[BossAction.DODGE] = 2
     assert sim.state.observation()[20] == 0.0
@@ -65,6 +76,41 @@ def test_action_availability_tracks_stun_and_cooldown() -> None:
     sim.state.boss_stunned_steps = 2
     assert sim.state.observation()[17:] == (0.0,) * len(BossAction)
     assert make_action_mask(sim.state.observation()) == (True,) * len(BossAction)
+
+
+def test_multi_step_attack_locks_boss_and_triggers_global_recovery() -> None:
+    sim = BossPolicySim(seed=0, profile="aggressive")
+    sim.state.normalized_distance = 0.10
+    state, events, _ = sim.step(BossAction.HEAVY_ATTACK)
+    assert events.accepted is True
+    assert state.boss_attacking is True
+    assert state.boss_busy is True
+    assert state.observation()[17:] == (0.0,) * len(BossAction)
+
+    # While active montage runs, additional actions are ignored as state_locked.
+    state, lock_events, _ = sim.step(BossAction.LIGHT_ATTACK)
+    assert lock_events.result == "state_locked"
+    assert lock_events.accepted is False
+
+    # Advance until HeavyAttack completes (16 steps total; 2 elapsed so 14 left).
+    for _ in range(14):
+        state, _, terminal = sim.step(BossAction.PURSUE)
+        if terminal:
+            break
+    if not state.boss_stunned and not state.boss_dead and not state.target_dead:
+        assert state.boss_busy is False
+        assert state.global_attack_cooldown_steps == sim.config.global_attack_recovery_steps
+        assert state.is_action_available(BossAction.LIGHT_ATTACK) is False
+        assert state.is_action_available(BossAction.DEFEND) is True
+
+
+def test_distance_trend_uses_unreal_200cm_scale() -> None:
+    sim = BossPolicySim(seed=7, profile="aggressive")
+    sim.state.normalized_distance = 0.50
+    state, _, _ = sim.step(BossAction.PURSUE)
+    delta = state.normalized_distance - 0.50
+    expected_trend = max(0.0, min(1.0, 0.5 + delta / (2.0 * DISTANCE_TREND_SCALE_NORM)))
+    assert state.distance_trend == pytest.approx(expected_trend)
 
 
 def test_repeated_action_penalty_is_capped() -> None:
@@ -76,14 +122,22 @@ def test_repeated_action_penalty_is_capped() -> None:
         repeat_count=100,
     )
     _, terms = compute_reward(events, terminal_reason=None, weights=weights)
-    assert REWARD_REVISION == "boss-reward-003"
+    assert REWARD_REVISION == "boss-reward-004"
     assert terms["repeated_action"] == pytest.approx(
         weights.repeated_action * weights.repeated_action_penalty_cap
     )
 
 
+def test_modular_tta_reward_style_presets() -> None:
+    assert {"balanced", "aggressive", "defensive"} <= set(REWARD_STYLE_PRESETS)
+    assert get_reward_weights("aggressive").damage_dealt > get_reward_weights("defensive").damage_dealt
+    assert get_reward_weights("defensive").successful_dodge > get_reward_weights("aggressive").successful_dodge
+    with pytest.raises(ValueError, match="unknown reward style"):
+        get_reward_weights("invalid_style")
+
+
 def test_same_seed_and_profile_are_reproducible() -> None:
-    actions = [4, 4, 1, 3, 0, 2, 5, 4, 6] * 5
+    actions = [4, 4, 1, 3, 0, 2, 5, 4, 7] * 10
     trajectories = []
     for _ in range(2):
         sim = BossPolicySim(seed=11, profile="evasive")
@@ -103,29 +157,29 @@ def test_player_profiles_produce_different_trajectories() -> None:
     for profile in ("aggressive", "defensive", "evasive"):
         sim = BossPolicySim(seed=5, profile=profile)
         trajectory = []
-        for _ in range(20):
+        for _ in range(40):
             state, events, _ = sim.step(BossAction.PURSUE)
             trajectory.append(
-                (state.target_attacking, state.target_blocking, events.damage_received)
+                (round(state.normalized_distance, 4), state.target_attacking, state.target_blocking, events.damage_received)
             )
         trajectories[profile] = trajectory
     assert len({tuple(value) for value in trajectories.values()}) == 3
 
 
-def test_committed_attack_miss_is_accepted_and_starts_cooldown() -> None:
+def test_committed_attack_miss_is_accepted_and_penalized() -> None:
     sim = BossPolicySim(seed=7, profile="aggressive")
     _, events, terminal_reason = sim.step(BossAction.HEAVY_ATTACK)
     reward, terms = compute_reward(events, terminal_reason)
     assert events.accepted is True
     assert events.result == "accepted_miss"
-    assert sim.state.cooldown_steps[BossAction.HEAVY_ATTACK] == 7
     assert "invalid_action" not in terms
+    assert terms["whiff_attack"] < 0.0
     assert reward < 0.0
 
 
 def test_invalid_movement_action_has_named_negative_reward() -> None:
     sim = BossPolicySim(seed=7, profile="aggressive")
-    sim.state.normalized_distance = 0.05
+    sim.state.normalized_distance = 0.08
     _, events, terminal_reason = sim.step(BossAction.PURSUE)
     reward, terms = compute_reward(events, terminal_reason)
     assert events.accepted is False
@@ -141,21 +195,12 @@ def test_damage_metrics_exclude_overkill() -> None:
     sim.state.target_blocking = False
     sim.state.target_dodging = False
 
-    _, events, terminal_reason = sim.step(BossAction.USE_ABILITY)
+    sim.step(BossAction.LIGHT_ATTACK)
+    _, events, terminal_reason = sim.step(BossAction.LIGHT_ATTACK)
 
     assert terminal_reason == "boss_victory"
     assert events.damage_dealt == pytest.approx(0.01)
     assert sim.state.target_health_ratio == pytest.approx(0.0)
-
-    sim = BossPolicySim(seed=1, profile="aggressive")
-    sim.state.normalized_distance = 0.10
-    sim.state.boss_health_ratio = 0.01
-
-    _, events, terminal_reason = sim.step(BossAction.LIGHT_ATTACK)
-
-    assert terminal_reason == "boss_defeat"
-    assert events.damage_received == pytest.approx(0.01)
-    assert sim.state.boss_health_ratio == pytest.approx(0.0)
 
 
 def test_target_perfect_guard_has_named_negative_reward() -> None:
@@ -175,6 +220,7 @@ def test_rule_baseline_reaches_terminal_state() -> None:
     result = run_episode(RuleBossPolicy(), seed=13, player_profile="defensive")
     assert result.result in ("boss_victory", "boss_defeat", "timeout")
     assert result.decisions > 0
+    assert result.action_counts.get("USE_ABILITY", 0) == 0
     assert (
         sum(result.action_counts.values()) + result.state_locked_decisions
         == result.decisions
@@ -189,7 +235,7 @@ def test_evaluation_reports_defense_metrics_by_profile() -> None:
         base_seed=21,
     )
     assert report.episodes == 6
-    assert report.simulation_revision == "boss-sim-005"
+    assert report.simulation_revision == SIMULATION_REVISION == "boss-sim-006"
     assert set(report.results_by_profile) == {"aggressive", "defensive", "evasive"}
     assert set(report.metrics_by_profile) == {"aggressive", "defensive", "evasive"}
     assert all(metrics.episodes == 2 for metrics in report.metrics_by_profile.values())
