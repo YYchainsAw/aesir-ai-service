@@ -10,5 +10,35 @@
   "schema_version": 4,
   "simulation_revision": "boss-sim-007",
   "reward_revision": "boss-reward-005",
-  "source_seed": 2
+  "source_seed": 2,
+  "styles": {
+    "aggressive": {
+      "release_id": "boss-policy-schema-v4-sim007-aggressive-seed1-6e7762625cfc",
+      "model_id": "boss_policy_schema_v4_sim007_aggressive",
+      "schema_version": 4,
+      "simulation_revision": "boss-sim-007",
+      "reward_revision": "boss-reward-005",
+      "source_seed": 1,
+      "model_file": "boss_policy_schema_v4_sim007_aggressive_6e7762625cfc.zip",
+      "model_sha256": "6e7762625cfce3e3b48a7667ecead90424f4eb28e94077a8396c52c33bfbbda8",
+      "training_file": "boss_policy_schema_v4_sim007_aggressive_373a0a6b4f54.training.manifest.json",
+      "training_sha256": "373a0a6b4f5478fa6e2ed349733cd5b63e4a4c05c1eaba001c2ff14756c5b80d",
+      "selection_file": "boss_policy_schema_v4_sim007_aggressive_755513fe6b04.selection.json",
+      "selection_sha256": "755513fe6b041b775647cfa3531c082f226dad1606b640962c5b6d1cde29a613"
+    },
+    "defensive": {
+      "release_id": "boss-policy-schema-v4-sim007-defensive-seed1-f09c9f092849",
+      "model_id": "boss_policy_schema_v4_sim007_defensive",
+      "schema_version": 4,
+      "simulation_revision": "boss-sim-007",
+      "reward_revision": "boss-reward-005",
+      "source_seed": 1,
+      "model_file": "boss_policy_schema_v4_sim007_defensive_f09c9f092849.zip",
+      "model_sha256": "f09c9f092849bdd7f9c2ba9a102d9905b9040f8f964ba23a539402969c27e00c",
+      "training_file": "boss_policy_schema_v4_sim007_defensive_7c85f727e4fa.training.manifest.json",
+      "training_sha256": "7c85f727e4faadd61a5fc0718f469ca09d18d1b95ebc6aeb07b638a912b2ea3a",
+      "selection_file": "boss_policy_schema_v4_sim007_defensive_5aa77ab7c2ff.selection.json",
+      "selection_sha256": "5aa77ab7c2ffd2bc3d3df7152e9c4510e9a6b08dc5288462433ca72d6696c054"
+    }
+  }
 }
