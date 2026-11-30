@@ -76,13 +76,20 @@ def make_observation(values: Iterable[float]) -> tuple[float, ...]:
     return observation
 
 
-def make_action_mask(values: Iterable[float]) -> tuple[bool, ...]:
+def make_action_mask(
+    values: Iterable[float], *, allow_locked_placeholder: bool = True,
+) -> tuple[bool, ...]:
     """Return the GAS-aligned action availability flags.
 
     A fully locked state exposes no legal action. MaskablePPO still needs one
-    selectable action to advance the environment, so all choices are enabled
-    in that case and the simulator ignores the selected action as state-locked.
+    selectable action to advance the environment, so configured actions serve
+    as placeholders in that case. The simulator ignores the locked selection.
     """
     observation = make_observation(values)
-    mask = tuple(bool(value >= 0.5) for value in observation[-ACTION_COUNT:])
-    return mask if any(mask) else (True,) * ACTION_COUNT
+    mask = tuple(
+        action != BossAction.USE_ABILITY and value >= 0.5
+        for action, value in zip(BossAction, observation[-ACTION_COUNT:])
+    )
+    if any(mask) or not allow_locked_placeholder:
+        return mask
+    return tuple(action != BossAction.USE_ABILITY for action in BossAction)

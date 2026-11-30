@@ -10,10 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Serve the frozen Boss policy")
+    parser = argparse.ArgumentParser(description="Serve the frozen Boss policy archive")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8012)
-    parser.add_argument("--model", type=Path, default=None)
+    parser.add_argument("--model", type=Path, default=None, help="override the pinned balanced model path")
     args = parser.parse_args()
     try:
         loopback = ip_address(args.host).is_loopback
@@ -34,12 +34,10 @@ def main() -> None:
         os.environ["AESIR_BOSS_POLICY_MODEL"] = str(args.model.resolve())
 
     import uvicorn
-    from rl.boss.inference import BossPolicyRuntime
     from rl.boss.inference_app import create_app
 
-    runtime = BossPolicyRuntime(args.model)
     uvicorn.run(
-        create_app(runtime),
+        create_app(),
         host=args.host,
         port=args.port,
         reload=False,

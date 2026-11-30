@@ -1,5 +1,6 @@
 """Standalone FastAPI app for frozen Boss policy inference."""
 
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from math import isfinite
 from typing import Literal
@@ -13,8 +14,10 @@ from rl.boss.contract import OBSERVATION_DIM, SCHEMA_VERSION
 from rl.boss.inference import (
     UNREAL_ACTION_NAMES,
     BossPolicyRuntime,
+    load_policy_archive,
     runtime_metadata,
 )
+from rl.boss.release import DEFAULT_STYLE, PolicyStyle
 
 PROTOCOL_VERSION = "1.0"
 
@@ -27,6 +30,7 @@ class BossPolicyRequest(BaseModel):
     schema_version: Literal[4] = SCHEMA_VERSION
     sequence: int = Field(ge=0, strict=True)
     observation: list[float]
+    style_id: PolicyStyle = DEFAULT_STYLE
 
     @field_validator("observation")
     @classmethod
@@ -45,6 +49,7 @@ class BossPolicyResponse(BaseModel):
     request_id: str
     schema_version: Literal[4] = SCHEMA_VERSION
     sequence: int
+    style_id: PolicyStyle
     model_id: str
     model_sha256: str
     release_id: str
@@ -55,12 +60,22 @@ class BossPolicyResponse(BaseModel):
     inference_milliseconds: float = Field(ge=0.0)
 
 
-def create_app(runtime: BossPolicyRuntime | None = None) -> FastAPI:
-    policy_runtime = runtime or BossPolicyRuntime()
+def create_app(
+    runtime: BossPolicyRuntime | Mapping[PolicyStyle, BossPolicyRuntime] | None = None,
+) -> FastAPI:
+    if runtime is None:
+        archive = load_policy_archive()
+    elif isinstance(runtime, Mapping):
+        archive = dict(runtime)
+    else:
+        archive = {DEFAULT_STYLE: runtime}
+    if DEFAULT_STYLE not in archive or any(style_id != policy.style_id for style_id, policy in archive.items()):
+        raise ValueError("Boss policy archive must contain balanced and match runtime styles")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        policy_runtime.load()
+        for policy in archive.values():
+            policy.load()
         yield
 
     app = FastAPI(
@@ -81,10 +96,11 @@ def create_app(runtime: BossPolicyRuntime | None = None) -> FastAPI:
     @app.get("/health", tags=["system"])
     def health() -> dict[str, object]:
         return {
-            "status": "ok" if policy_runtime.is_loaded else "not_loaded",
+            "status": "ok" if all(policy.is_loaded for policy in archive.values()) else "not_loaded",
             "service": "aesir-boss-policy-service",
             "protocol_version": PROTOCOL_VERSION,
-            **runtime_metadata(policy_runtime),
+            **runtime_metadata(archive[DEFAULT_STYLE]),
+            "styles": {style_id: runtime_metadata(policy) for style_id, policy in archive.items()},
         }
 
     @app.post(
@@ -93,6 +109,9 @@ def create_app(runtime: BossPolicyRuntime | None = None) -> FastAPI:
         tags=["boss-policy"],
     )
     def decide(request: BossPolicyRequest) -> BossPolicyResponse:
+        policy_runtime = archive.get(request.style_id)
+        if policy_runtime is None:
+            raise HTTPException(status_code=503, detail=f"policy style is not loaded: {request.style_id}")
         try:
             decision = policy_runtime.decide(request.observation)
         except (FileNotFoundError, RuntimeError, ValueError) as exc:
@@ -101,6 +120,7 @@ def create_app(runtime: BossPolicyRuntime | None = None) -> FastAPI:
         return BossPolicyResponse(
             request_id=request.request_id,
             sequence=request.sequence,
+            style_id=request.style_id,
             model_id=policy_runtime.model_id,
             model_sha256=str(policy_runtime.provenance.get("model_sha256", "")),
             release_id=str(policy_runtime.provenance.get("release_id", "")),

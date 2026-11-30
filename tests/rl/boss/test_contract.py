@@ -81,7 +81,7 @@ def test_action_availability_tracks_unconfigured_busy_stun_and_cooldown() -> Non
 
     sim.state.boss_stunned_steps = 2
     assert sim.state.observation()[17:] == (0.0,) * len(BossAction)
-    assert make_action_mask(sim.state.observation()) == (True,) * len(BossAction)
+    assert make_action_mask(sim.state.observation()) == tuple(bool(value) for value in expected_initial)
 
 
 def test_multi_step_attack_locks_boss_and_triggers_global_recovery() -> None:

@@ -61,6 +61,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+def check_cpu_action_mask(runtime) -> list[int]:
+    from rl.boss.contract import ACTION_COUNT, OBSERVATION_DIM, BossAction
+
+    observation = [0.5] * (OBSERVATION_DIM - ACTION_COUNT) + [0.0] * ACTION_COUNT
+    locked = runtime.decide(observation)
+    if locked.actionable or locked.action is not None:
+        raise ValueError("locked-state self-test failed")
+    actions = []
+    for action in BossAction:
+        observation[-ACTION_COUNT:] = [float(index == action) for index in range(ACTION_COUNT)]
+        decision = runtime.decide(observation)
+        if action == BossAction.USE_ABILITY:
+            if decision.actionable or decision.action is not None:
+                raise ValueError("UseAbility must remain masked")
+            continue
+        repeat = runtime.decide(observation)
+        if not decision.actionable or decision.action != action or repeat.action != action:
+            raise ValueError(f"CPU action-mask self-test failed: {action}")
+        actions.append(int(action))
+    return actions
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
@@ -70,44 +92,38 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("the frozen release does not accept AESIR_BOSS_POLICY_MODEL overrides")
         root = Path(sys.executable).resolve().parent
         manifest = verify_bundle(root)
-        from rl.boss.release import default_model_path, validate_frozen_artifact
+        from rl.boss.release import (
+            DEFAULT_STYLE, default_model_path, load_style_descriptors, validate_frozen_artifact,
+        )
 
-        model_path = default_model_path()
-        provenance = validate_frozen_artifact(model_path)
+        model_paths = {style_id: default_model_path(style_id) for style_id in load_style_descriptors()}
+        archive = {style_id: validate_frozen_artifact(path, style_id)
+                   for style_id, path in model_paths.items()}
+        provenance = archive[DEFAULT_STYLE]
         if manifest.get("model") != provenance:
             raise ValueError("release manifest model provenance mismatch")
+        if manifest.get("styles", {DEFAULT_STYLE: provenance}) != archive:
+            raise ValueError("release manifest style provenance mismatch")
+        archive_details = {"styles": archive} if len(archive) > 1 else {}
         if args.verify:
-            print(json.dumps({"verified": True, "model_loaded": False, **provenance}))
+            print(json.dumps({"verified": True, "model_loaded": False, **provenance, **archive_details}))
             return 0
 
         from rl.boss.inference import BossPolicyRuntime
 
-        runtime = BossPolicyRuntime(model_path)
-        runtime.load()
+        runtimes = {style_id: BossPolicyRuntime(path, style_id=style_id)
+                    for style_id, path in model_paths.items()}
         if args.self_test:
-            from rl.boss.contract import ACTION_COUNT, OBSERVATION_DIM
-
-            observation = [0.5] * (OBSERVATION_DIM - ACTION_COUNT) + [0.0] * ACTION_COUNT
-            locked = runtime.decide(observation)
-            if locked.actionable or locked.action is not None:
-                raise ValueError("locked-state self-test failed")
-            actions = []
-            for action in range(ACTION_COUNT):
-                observation[-ACTION_COUNT:] = [float(index == action) for index in range(ACTION_COUNT)]
-                decision = runtime.decide(observation)
-                repeat = runtime.decide(observation)
-                if (not decision.actionable or decision.action is None
-                        or int(decision.action) != action or repeat.action != decision.action):
-                    raise ValueError(f"CPU action-mask self-test failed: {action}")
-                actions.append(int(decision.action))
-            print(json.dumps({"self_test": "passed", "device": "cpu", "actions": actions,
-                              "locked_state": True, **provenance}))
+            actions = {style_id: check_cpu_action_mask(runtime) for style_id, runtime in runtimes.items()}
+            print(json.dumps({"self_test": "passed", "device": "cpu", "actions": actions[DEFAULT_STYLE],
+                              "actions_by_style": actions, "locked_state": True, "use_ability_masked": True,
+                              **provenance, **archive_details}))
             return 0
 
         import uvicorn
         from rl.boss.inference_app import create_app
 
-        uvicorn.run(create_app(runtime), host=args.host, port=args.port,
+        uvicorn.run(create_app(runtimes), host=args.host, port=args.port,
                     reload=False, workers=1, loop="asyncio", http="h11", ws="none")
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:

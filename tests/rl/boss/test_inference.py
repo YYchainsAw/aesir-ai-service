@@ -22,8 +22,8 @@ class FakeMaskableModel:
         return int(legal_actions[-1]), None
 
 
-def make_runtime(tmp_path) -> BossPolicyRuntime:
-    runtime = BossPolicyRuntime(tmp_path / "test-policy.zip")
+def make_runtime(tmp_path, style_id="balanced") -> BossPolicyRuntime:
+    runtime = BossPolicyRuntime(tmp_path / f"test-{style_id}.zip", style_id=style_id)
     runtime._model = FakeMaskableModel()
     runtime._provenance = {"model_sha256": "0" * 64, "release_id": "test-release"}
     return runtime
@@ -51,6 +51,7 @@ def test_decide_returns_highest_available_action(tmp_path) -> None:
     payload = response.json()
     assert payload["request_id"] == "request-1"
     assert payload["sequence"] == 12
+    assert payload["style_id"] == "balanced"
     assert payload["action_id"] == BossAction.UNBLOCKABLE_AREA_SKILL
     assert payload["action_name"] == "UnblockableAreaSkill"
     assert payload["actionable"] is True
@@ -136,6 +137,58 @@ def test_response_exposes_content_identity(tmp_path):
     assert response.json()["release_id"] == "test-release"
     assert client.get("/health").json()["model_sha256"] == "0" * 64
     assert "model_path" not in client.get("/health").json()
+
+
+def test_archive_routes_requests_without_changing_the_default(tmp_path):
+    expected_actions = {"balanced": 0, "aggressive": 1, "defensive": 2}
+    archive = {style: make_runtime(tmp_path, style) for style in expected_actions}
+    for style, action in expected_actions.items():
+        archive[style]._model.predict = lambda *args, action=action, **kwargs: (action, None)
+        archive[style]._provenance["release_id"] = f"release-{style}"
+
+    with TestClient(create_app(archive)) as client:
+        health = client.get("/health").json()
+        assert health["status"] == "ok"
+        assert health["model_id"] == "test-balanced"
+        assert health["release_id"] == "release-balanced"
+        assert set(health["styles"]) == set(archive)
+        request = {"request_id": "styles", "sequence": 0, "observation": [1.0] * OBSERVATION_DIM}
+        for style, action in expected_actions.items():
+            response = client.post("/v1/boss/policy/decide", json={**request, "style_id": style})
+            assert response.status_code == 200
+            payload = response.json()
+            assert payload["style_id"] == style
+            assert payload["model_id"] == health["styles"][style]["model_id"] == f"test-{style}"
+            assert payload["release_id"] == health["styles"][style]["release_id"] == f"release-{style}"
+            assert payload["action_id"] == action
+        assert client.post("/v1/boss/policy/decide", json=request).json()["style_id"] == "balanced"
+
+
+@pytest.mark.parametrize("style,status", [("defensive", 503), ("Aggressive", 422), (None, 422)])
+def test_invalid_or_unconfigured_style_does_not_silently_use_balanced(tmp_path, style, status):
+    client = TestClient(create_app(make_runtime(tmp_path)))
+    response = client.post("/v1/boss/policy/decide", json={
+        "style_id": style, "request_id": "invalid-style", "sequence": 0,
+        "observation": [1.0] * OBSERVATION_DIM,
+    })
+    assert response.status_code == status
+
+
+def test_use_ability_availability_cannot_make_an_actionable_decision(tmp_path):
+    runtime = make_runtime(tmp_path)
+    runtime._model.predict = lambda *args, **kwargs: pytest.fail("policy called while state was locked")
+    observation = [0.0] * OBSERVATION_DIM
+    observation[OBSERVATION_DIM - len(BossAction) + BossAction.USE_ABILITY] = 1.0
+    decision = runtime.decide(observation)
+    assert decision.action is None
+    assert decision.reason == "state_locked"
+
+
+def test_runtime_rejects_use_ability_even_when_reported_available(tmp_path):
+    runtime = make_runtime(tmp_path)
+    runtime._model.predict = lambda *args, **kwargs: (BossAction.USE_ABILITY, None)
+    with pytest.raises(RuntimeError, match="masked action"):
+        runtime.decide([1.0] * OBSERVATION_DIM)
 
 
 @pytest.mark.parametrize("sequence", [1.5, True, "1"])

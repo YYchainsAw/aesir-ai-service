@@ -133,7 +133,8 @@ def collect_licenses(destination: Path) -> list[dict[str, object]]:
 
 def write_manifest(bundle: Path, *, provenance: dict[str, object],
                    versions: dict[str, str], source_commit: str,
-                   source_files: dict[str, str], licenses: list[dict[str, object]]) -> dict[str, object]:
+                   source_files: dict[str, str], licenses: list[dict[str, object]],
+                   styles: dict[str, dict[str, object]] | None = None) -> dict[str, object]:
     files = {path.relative_to(bundle).as_posix(): file_sha256(path)
              for path in sorted(bundle.rglob("*")) if path.is_file()
              and path != bundle / "release-manifest.json"}
@@ -153,6 +154,8 @@ def write_manifest(bundle: Path, *, provenance: dict[str, object],
         "integrity_scope": "SHA256 detects changed bytes; this manifest is not a publisher signature",
         "files": files,
     }
+    if styles is not None:
+        manifest["styles"] = styles
     (bundle / "release-manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return manifest
@@ -172,13 +175,22 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("runtime-site-packages must be a directory")
             sys.path.insert(0, str(path))
         versions = validate_runtime()
-        from rl.boss.release import load_release_descriptor, validate_frozen_artifact
+        from rl.boss.release import (
+            ARTIFACT_FILE_KEYS, DEFAULT_STYLE, load_style_descriptors, validate_frozen_artifact,
+        )
 
-        descriptor = load_release_descriptor()
-        provenance = validate_frozen_artifact(model_dir / str(descriptor["model_file"]))
+        descriptors = load_style_descriptors()
+        archive = {
+            style_id: validate_frozen_artifact(model_dir / str(descriptor["model_file"]), style_id)
+            for style_id, descriptor in descriptors.items()
+        }
+        provenance = archive[DEFAULT_STYLE]
+        styles = archive if len(archive) > 1 else None
         plan = {"output": str(output), "model": provenance, "runtime": versions,
                 "python": PYTHON_VERSION, "pyinstaller": PYINSTALLER_VERSION,
                 "source_commit": args.source_commit}
+        if styles is not None:
+            plan["styles"] = styles
         if args.plan:
             print(json.dumps(plan, ensure_ascii=False, indent=2))
             return 0
@@ -187,8 +199,10 @@ def main(argv: list[str] | None = None) -> int:
         work.mkdir()
         staged_models = work / "models"
         staged_models.mkdir()
-        for key in ("model_file", "selection_file", "training_file"):
-            shutil.copyfile(model_dir / str(descriptor[key]), staged_models / str(descriptor[key]))
+        for descriptor in descriptors.values():
+            for key in ARTIFACT_FILE_KEYS:
+                filename = str(descriptor[key])
+                shutil.copyfile(model_dir / filename, staged_models / filename)
         command = pyinstaller_command(root, staged_models, work, extra_paths)
         subprocess.run(command, cwd=root, check=True)
         bundle = work / "dist" / APP_NAME
@@ -198,7 +212,8 @@ def main(argv: list[str] | None = None) -> int:
                    root / "scripts/rl/boss/release_entry.py"]
         source_files = {path.relative_to(root).as_posix(): file_sha256(path) for path in sources}
         write_manifest(bundle, provenance=provenance, versions=versions,
-                       source_commit=args.source_commit, source_files=source_files, licenses=licenses)
+                       source_commit=args.source_commit, source_files=source_files, licenses=licenses,
+                       styles=styles)
         from scripts.rl.boss.release_entry import verify_bundle
 
         verify_bundle(bundle)

@@ -10,13 +10,13 @@ import pytest
 from scripts.rl.boss import build_release, release_entry
 
 
-def make_bundle(tmp_path: Path) -> Path:
+def make_bundle(tmp_path: Path, *, styles=None) -> Path:
     root = tmp_path / "release with spaces"
     (root / "_internal").mkdir(parents=True)
     (root / "aesir-boss-policy.exe").write_bytes(b"synthetic executable")
     (root / "_internal/material.bin").write_bytes(b"not a model")
     build_release.write_manifest(root, provenance={"release_id": "test"}, versions={"torch": "test"},
-                                 source_commit="a" * 40, source_files={}, licenses=[])
+                                 source_commit="a" * 40, source_files={}, licenses=[], styles=styles)
     return root
 
 
@@ -99,11 +99,35 @@ def test_verify_mode_does_not_import_inference_or_deserialize(tmp_path, monkeypa
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(root / "aesir-boss-policy.exe"))
     monkeypatch.setenv("AESIR_BOSS_POLICY_MODEL", "")
-    monkeypatch.setattr(release, "default_model_path", lambda: root / "unused.zip")
-    monkeypatch.setattr(release, "validate_frozen_artifact", lambda _: {"release_id": "test"})
+    monkeypatch.setattr(release, "load_style_descriptors", lambda: {"balanced": {}})
+    monkeypatch.setattr(release, "default_model_path", lambda _: root / "unused.zip")
+    monkeypatch.setattr(release, "validate_frozen_artifact", lambda *_: {"release_id": "test"})
     monkeypatch.setitem(sys.modules, "rl.boss.inference", None)
     assert release_entry.main(["--verify"]) == 0
     assert json.loads(capsys.readouterr().out)["model_loaded"] is False
+
+
+@pytest.mark.parametrize("tampered", [False, True])
+def test_verify_mode_requires_every_named_style_to_match_the_pinned_archive(tmp_path, monkeypatch, capsys, tampered):
+    from rl.boss import release
+
+    styles = {"balanced": {"release_id": "test"}, "aggressive": {"release_id": "attack"},
+              "defensive": {"release_id": "block"}}
+    root = make_bundle(tmp_path, styles={**styles, "defensive": {"release_id": "other"}} if tampered else styles)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(root / "aesir-boss-policy.exe"))
+    monkeypatch.setenv("AESIR_BOSS_POLICY_MODEL", "")
+    monkeypatch.setattr(release, "load_style_descriptors", lambda: dict.fromkeys(styles, {}))
+    monkeypatch.setattr(release, "default_model_path", lambda style: root / f"{style}.zip")
+    monkeypatch.setattr(release, "validate_frozen_artifact", lambda path, style: styles[path.stem])
+    monkeypatch.setitem(sys.modules, "rl.boss.inference", None)
+
+    assert release_entry.main(["--verify"]) == (2 if tampered else 0)
+    output = capsys.readouterr()
+    if tampered:
+        assert "style provenance mismatch" in output.err
+    else:
+        assert json.loads(output.out)["styles"] == styles
 
 
 def test_launcher_rejects_model_override_before_any_model_read(monkeypatch, capsys):

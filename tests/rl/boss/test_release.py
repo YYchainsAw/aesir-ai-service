@@ -9,8 +9,15 @@ from rl.boss import release
 from rl.boss.contract import BossAction, FEATURE_NAMES
 
 
-def _artifact(tmp_path, monkeypatch):
+def _artifact(tmp_path, monkeypatch, style_id="balanced"):
     descriptor = release.load_release_descriptor()
+    descriptor.pop("styles", None)
+    pinned = descriptor
+    if style_id != "balanced":
+        descriptor = {**pinned, "model_id": f"{style_id}-model", "release_id": f"{style_id}-release"}
+        for key in release.ARTIFACT_FILE_KEYS:
+            descriptor[key] = f"{style_id}-{descriptor[key]}"
+        pinned["styles"] = {style_id: descriptor}
     model = tmp_path / str(descriptor["model_file"])
     model.write_bytes(b"pinned synthetic archive; never deserialized")
     selection = {
@@ -18,19 +25,21 @@ def _artifact(tmp_path, monkeypatch):
         "simulation_revision": "boss-sim-007", "reward_revision": "boss-reward-005",
         "source_seed": descriptor["source_seed"], "source_model": "models/source.zip",
         "sha256": sha256(model.read_bytes()).hexdigest(),
+        "style_id": style_id,
     }
     training = {
         "schema_version": 4, "simulation_revision": "boss-sim-007",
         "reward_revision": "boss-reward-005", "seed": descriptor["source_seed"],
         "model": "models/source.zip", "feature_names": list(FEATURE_NAMES),
         "actions": {action.name: int(action) for action in BossAction},
+        "reward_style": style_id,
     }
     for kind, material in (("selection", selection), ("training", training)):
         path = model.with_name(str(descriptor[f"{kind}_file"]))
         path.write_text(json.dumps(material), encoding="utf-8")
         descriptor[f"{kind}_sha256"] = sha256(path.read_bytes()).hexdigest()
     descriptor["model_sha256"] = selection["sha256"]
-    monkeypatch.setattr(release, "load_release_descriptor", lambda: descriptor)
+    monkeypatch.setattr(release, "load_release_descriptor", lambda: pinned)
     return model, descriptor
 
 
@@ -39,6 +48,37 @@ def test_frozen_artifact_validates_pinned_materials(tmp_path, monkeypatch):
     result = release.validate_frozen_artifact(model)
     assert result["model_sha256"] == descriptor["model_sha256"]
     assert result["source_model"] == "models/source.zip"
+
+
+def test_style_archives_are_validated_against_the_named_pin(tmp_path, monkeypatch):
+    model, descriptor = _artifact(tmp_path, monkeypatch, "aggressive")
+    result = release.validate_frozen_artifact(model, "aggressive")
+    assert result["model_id"] == descriptor["model_id"]
+    assert result["release_id"] == descriptor["release_id"]
+    with pytest.raises(ValueError, match="filename"):
+        release.validate_frozen_artifact(model)
+    with pytest.raises(ValueError, match="style is not configured"):
+        release.validate_frozen_artifact(model, "defensive")
+
+
+@pytest.mark.parametrize("kind,field", [("selection", "style_id"), ("training", "reward_style")])
+def test_style_sidecar_must_match_archive_key(tmp_path, monkeypatch, kind, field):
+    model, descriptor = _artifact(tmp_path, monkeypatch, "aggressive")
+    path = model.with_name(str(descriptor[f"{kind}_file"]))
+    material = json.loads(path.read_text())
+    material[field] = "defensive"
+    path.write_text(json.dumps(material))
+    descriptor[f"{kind}_sha256"] = sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="policy style mismatch"):
+        release.validate_frozen_artifact(model, "aggressive")
+
+
+def test_archive_rejects_reused_model_identity_or_artifacts(tmp_path, monkeypatch):
+    _, descriptor = _artifact(tmp_path, monkeypatch, "aggressive")
+    balanced = release.load_release_descriptor()
+    descriptor["model_file"] = balanced["model_file"]
+    with pytest.raises(ValueError, match="distinct"):
+        release.load_style_descriptors()
 
 
 @pytest.mark.parametrize("kind", ["model", "selection", "training"])
