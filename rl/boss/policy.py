@@ -16,7 +16,7 @@ class BossPolicy(Protocol):
 
 
 class RuleBossPolicy:
-    """Deterministic Behavior Tree-style baseline for offline comparison."""
+    """Deterministic BT_AesirBoss-aligned baseline for offline comparison."""
 
     def __init__(self, config: BossSimConfig | None = None) -> None:
         self.config = config or BossSimConfig()
@@ -28,50 +28,46 @@ class RuleBossPolicy:
     ) -> BossAction:
         del observation
 
-        if state.boss_stunned:
-            return BossAction.DEFEND
+        if state.boss_stunned or state.boss_busy:
+            return BossAction.PURSUE
 
-        if state.target_attacking:
+        d = state.normalized_distance
+
+        if state.boss_health_ratio <= 0.35 and d <= 0.175 and self._ready(state, BossAction.DISENGAGE):
+            return BossAction.DISENGAGE
+
+        if state.target_attacking and d <= 0.225:
             if self._ready(state, BossAction.DODGE):
                 return BossAction.DODGE
             if self._ready(state, BossAction.DEFEND):
                 return BossAction.DEFEND
 
-        if (
-            state.target_health_ratio <= 0.45
-            and state.normalized_distance <= self.config.ability_range
-            and self._ready(state, BossAction.USE_ABILITY)
-        ):
-            return BossAction.USE_ABILITY
+        if state.target_blocking and d <= 0.115 and self._ready(state, BossAction.HEAVY_ATTACK):
+            return BossAction.HEAVY_ATTACK
 
-        if (
-            state.target_blocking
-            and state.normalized_distance <= self.config.area_skill_range
-            and self._ready(state, BossAction.UNBLOCKABLE_AREA_SKILL)
-        ):
+        if d <= 0.115 and self._ready(state, BossAction.HEAVY_ATTACK):
+            return BossAction.HEAVY_ATTACK
+
+        if d <= 0.12 and self._ready(state, BossAction.LIGHT_ATTACK):
+            return BossAction.LIGHT_ATTACK
+
+        if d <= 0.175 and self._ready(state, BossAction.UNBLOCKABLE_AREA_SKILL):
             return BossAction.UNBLOCKABLE_AREA_SKILL
 
-        if state.normalized_distance > self.config.light_range:
-            if (
-                state.normalized_distance <= self.config.gap_closer_range
-                and self._ready(state, BossAction.GAP_CLOSER_SKILL)
-            ):
-                return BossAction.GAP_CLOSER_SKILL
+        if 0.175 < d <= 0.45 and self._ready(state, BossAction.GAP_CLOSER_SKILL):
+            return BossAction.GAP_CLOSER_SKILL
+
+        if d > self.config.pursue_acceptance_radius:
             return BossAction.PURSUE
 
-        if state.target_blocking and self._ready(state, BossAction.HEAVY_ATTACK):
-            return BossAction.HEAVY_ATTACK
-
-        if self._ready(state, BossAction.LIGHT_ATTACK):
-            return BossAction.LIGHT_ATTACK
-        if self._ready(state, BossAction.HEAVY_ATTACK):
-            return BossAction.HEAVY_ATTACK
         if self._ready(state, BossAction.DEFEND):
             return BossAction.DEFEND
         if self._ready(state, BossAction.DISENGAGE):
             return BossAction.DISENGAGE
+        if self._ready(state, BossAction.DODGE):
+            return BossAction.DODGE
         return BossAction.PURSUE
 
     @staticmethod
     def _ready(state: BossCombatState, action: BossAction) -> bool:
-        return state.cooldown_steps.get(action, 0) <= 0
+        return state.is_action_available(action)
