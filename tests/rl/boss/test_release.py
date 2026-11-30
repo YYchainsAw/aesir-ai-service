@@ -15,13 +15,13 @@ def _artifact(tmp_path, monkeypatch):
     model.write_bytes(b"pinned synthetic archive; never deserialized")
     selection = {
         "artifact_type": "frozen_boss_policy", "schema_version": 4,
-        "simulation_revision": "boss-sim-005", "reward_revision": "boss-reward-003",
-        "source_seed": 1, "source_model": "models/source.zip",
+        "simulation_revision": "boss-sim-006", "reward_revision": "boss-reward-004",
+        "source_seed": descriptor["source_seed"], "source_model": "models/source.zip",
         "sha256": sha256(model.read_bytes()).hexdigest(),
     }
     training = {
-        "schema_version": 4, "simulation_revision": "boss-sim-005",
-        "reward_revision": "boss-reward-003", "seed": 1,
+        "schema_version": 4, "simulation_revision": "boss-sim-006",
+        "reward_revision": "boss-reward-004", "seed": descriptor["source_seed"],
         "model": "models/source.zip", "feature_names": list(FEATURE_NAMES),
         "actions": {action.name: int(action) for action in BossAction},
     }
@@ -65,7 +65,7 @@ def test_release_sidecar_cannot_nominate_another_model_hash(tmp_path, monkeypatc
     ("feature_names", list(reversed(FEATURE_NAMES))),
     ("actions", {action.name: int(action) + 1 for action in BossAction}),
     ("schema_version", 3), ("simulation_revision", "boss-sim-other"),
-    ("reward_revision", "boss-reward-other"), ("seed", 2),
+    ("reward_revision", "boss-reward-other"), ("seed", 999),
     ("model", "another-source.zip"),
 ])
 def test_semantic_contract_is_checked_even_with_matching_material_hash(
@@ -91,7 +91,7 @@ def test_frozen_default_path_uses_executable_bundle(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "boss-policy.exe"))
     assert release.default_model_path() == (
-        tmp_path / "models/rl/boss/deployment/boss_policy_schema_v4_sim005.zip")
+        tmp_path / "models/rl/boss/deployment/boss_policy_schema_v4_sim006.zip")
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "::", "118.89.95.228", "localhost", "example.com"])

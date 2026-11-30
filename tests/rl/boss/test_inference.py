@@ -120,7 +120,7 @@ def test_runtime_rejects_masked_model_action(tmp_path):
 
 
 def test_locked_request_still_requires_verified_release(tmp_path):
-    runtime = BossPolicyRuntime(tmp_path / "boss_policy_schema_v4_sim005.zip")
+    runtime = BossPolicyRuntime(tmp_path / "boss_policy_schema_v4_sim006.zip")
     with pytest.raises(FileNotFoundError):
         runtime.decide([0.0] * OBSERVATION_DIM)
     assert not runtime.is_loaded
