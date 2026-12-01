@@ -32,20 +32,23 @@ def test_env_passes_gymnasium_checker() -> None:
 
 
 def test_observation_and_reward_terms_are_explicit() -> None:
-    env = AesirBossEnv(seed=3, profile="defensive")
+    env = AesirBossEnv(seed=3, profile="defensive", reward_style="balanced")
     observation, reset_info = env.reset(seed=3)
     assert observation.shape == (OBSERVATION_DIM,)
     assert observation.dtype == np.float32
     assert env.observation_space.contains(observation)
     assert reset_info["player_profile"] == "defensive"
-    assert env.action_masks().shape == (len(BossAction),)
-    assert env.action_masks().dtype == np.bool_
+    assert reset_info["reward_style"] == "balanced"
+    mask = env.action_masks()
+    assert mask.shape == (len(BossAction),)
+    assert mask.dtype == np.bool_
+    assert mask[BossAction.USE_ABILITY] == np.False_
 
     _, reward, terminated, truncated, info = env.step(BossAction.PURSUE)
     assert isinstance(reward, float)
     assert not (terminated and truncated)
     assert info["schema_version"] == SCHEMA_VERSION
-    assert info["simulation_revision"] == "boss-sim-005"
+    assert info["simulation_revision"] == "boss-sim-007"
     assert info["episode_seed"] == 3
     assert info["episode_seed_strategy"] == "gym_rng_per_episode_v1"
     assert info["accepted"] is True
@@ -53,7 +56,7 @@ def test_observation_and_reward_terms_are_explicit() -> None:
 
 
 def test_same_seed_and_profile_are_reproducible() -> None:
-    actions = [4, 4, 1, 3, 0, 2, 5, 4, 6] * 5
+    actions = [4, 1, 3, 0, 2, 5, 4, 7] * 10
     trajectories = []
     for _ in range(2):
         env = AesirBossEnv(seed=11, profile="evasive")
@@ -97,7 +100,7 @@ def test_automatic_resets_use_new_reproducible_episode_seeds() -> None:
 def test_invalid_action_receives_penalty() -> None:
     env = AesirBossEnv(seed=7, profile="aggressive")
     env.reset(seed=7)
-    env.unwrapped_sim.state.normalized_distance = 0.05
+    env.unwrapped_sim.state.normalized_distance = 0.08
     _, _, _, _, info = env.step(BossAction.PURSUE)
     assert info["accepted"] is False
     assert info["reward_terms"]["invalid_action"] < 0.0

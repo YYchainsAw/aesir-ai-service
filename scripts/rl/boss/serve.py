@@ -1,6 +1,8 @@
 """Run the standalone frozen Boss policy service."""
 
 import argparse
+from ipaddress import ip_address
+import os
 from pathlib import Path
 import sys
 
@@ -8,23 +10,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Serve the frozen Boss policy")
+    parser = argparse.ArgumentParser(description="Serve the frozen Boss policy archive")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8012)
-    parser.add_argument("--model", type=Path, default=None)
-    parser.add_argument("--manifest", type=Path, default=None,
-                        help="training manifest (default: <model>.training.manifest.json)")
-    return parser.parse_args()
+    parser.add_argument("--model", type=Path, default=None, help="override the pinned balanced model path")
+    args = parser.parse_args()
+    try:
+        loopback = ip_address(args.host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        parser.error("Boss inference only accepts a literal loopback address")
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    return args
 
 
 def main() -> None:
     args = parse_args()
+    if args.model is not None:
+        if not args.model.is_file():
+            raise SystemExit(f"model does not exist: {args.model}")
+        os.environ["AESIR_BOSS_POLICY_MODEL"] = str(args.model.resolve())
+
     import uvicorn
-    from rl.boss.inference import BossPolicyRuntime
     from rl.boss.inference_app import create_app
 
     uvicorn.run(
-        create_app(BossPolicyRuntime(args.model, manifest_path=args.manifest)),
+        create_app(),
         host=args.host,
         port=args.port,
         reload=False,

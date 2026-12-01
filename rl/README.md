@@ -2,7 +2,7 @@
 
 `rl/boss/` 训练、评估和部署 Boss 高层动作策略，使用 MaskablePPO；NPC 服务 `app/` 不导入它。模拟器规则基线 `RuleBossPolicy` 与 UE 的 `BT_AesirBoss` 是不同实现，模拟器成绩不能直接代表 UE 实战。
 
-部署目标见[15 项能力分工](../docs/planning/_07_capability_placement_plan.md)（`placement-v1`，AI-DEP-01/02/14/15）及[六步方案第五步](../docs/planning/_02_delivery_plan.md)：源码可在服务器开发，冻结推理发行到玩家电脑；训练/正式评估与在线 NPC 服务隔离。本页既有模型身份/接口说明不表示 Windows 包、自动模型更新、独立 PPO 评估或 UE 验收已经完成。
+部署目标见[15 项能力分工](../docs/planning/_07_capability_placement_plan.md)（`placement-v1`，AI-DEP-01/02/14/15）及[六步方案第五步](../docs/planning/_02_delivery_plan.md)：源码可在服务器开发，冻结推理发行到玩家电脑；训练/正式评估与在线 NPC 服务隔离。第五步实现与验收见[实施计划](../docs/planning/step-05-boss-local-release-plan.md)、[本地发行指南](../docs/guides/boss-local-release.md)及[验证记录](../docs/records/_01_verification_records.md#boss-release-20261023)；包构建、独立模拟评估与UE实战分别记录，自动更新不在本次实现。
 
 ## 先清点交付材料
 
@@ -12,11 +12,7 @@
 
 该命令只读取文件、SHA-256、ZIP 中有限大小的 JSON 元数据与已安装分发版本，不导入训练依赖、不反序列化模型、不训练、不启动推理服务。输出 `data/runtime/boss-delivery/inventory.json`；`materials_state=blocked` 是材料/依赖缺失，`present_but_not_runtime_verified` 也不是运行通过。
 
-默认清点 `models/rl`，其中当前候选目录为 `boss/deployment`。若模型库在其他已知位置，可显式传 `--model-root <模型库根目录>`，候选仍按其 `boss/deployment` 子目录定位；不自动搜索磁盘、不移动或改名模型。
-
-2026-11-11 本机清点：当前候选 ZIP、selection 和 training manifest 缺失；`models/rl` 中的 6 个旧 ZIP 的 JSON 元数据声明 17 维观测、7 动作，与当前 26/9 契约不同，不能因文件名相近或同为 seed1 就替代。正确模型的保管位置仍需交付者提供。元数据本身不证明真实张量或推理行为兼容。
-
-独立 Boss HTTP 推理所需分发版本见 [requirements-boss-inference.txt](../requirements-boss-inference.txt)；它不包含 NPC、ASR、SQL/Redis 或 TensorBoard。训练继续使用 `requirements-rl.txt`。依赖安装、CPU 构建选择及 Windows 实机验证后置，不因本次清点修改当前 venv。
+独立 Boss HTTP 推理所需分发版本见 [requirements-boss-inference.txt](../requirements-boss-inference.txt)；它不包含 NPC、ASR、SQL/Redis 或 TensorBoard。训练继续使用 `requirements-rl.txt`。
 
 ## 运行入口
 
@@ -27,21 +23,7 @@
 .\.venv\Scripts\python scripts\rl\boss\eval.py --episodes 20 --seed 0 --json
 ```
 
-`eval.py` **只评估规则基线**，没有加载冻结 PPO 的参数。冻结候选到位后，使用无需重训的独立入口：
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.rl.boss.eval_frozen `
-  --episodes 100 --seed 200000 `
-  --output data/runtime/boss-delivery/frozen-200000
-```
-
-可传 `--model <ZIP路径>`；评估与 HTTP 现在共用 `rl/boss/model_loader.py`，在同一内存快照上核对冻结 SHA，核对同目录 `.training.manifest.json` 的 Schema/字段/动作/修订，再检查实际观测及动作空间。训练、评估与 HTTP 共用确定性掩码预测适配器。此命令不训练、不启动 HTTP，也不导入训练入口；只对可信来源的模型执行反序列化。
-
-每种玩家画像各运行指定局数，规则基线和 PPO 共用 `seed + 局序号`。默认每个策略 300 局，合计 600 局；拒绝与已记录选模区间 `[50000, 50300)` 重叠。该保护只证明避开这份选模记录，**尚不证明与全部训练/历史调参数据独立**，后续须结合训练材料核定正式测试集。
-
-输出目录必须是新目录，以免覆盖证据。`episodes.jsonl` 保留两策略的逐局种子、画像、结果、奖励、伤害和动作统计；两策略全部完成后才生成 `summary.json`，包含分画像汇总、模型及源码/原始输出 SHA、依赖版本和可复评参数 `reproduce_argv`。若中途失败，可能保留部分逐局数据，但没有完成汇总。模拟器结果不能当作 UE 的 BT 对照成绩。
-
-2026-11-12：入口及失败保护已通过自动化测试；本机冻结模型和 `sb3-contrib` 仍缺失，真实 PPO 评估未运行，详见[验证记录](../docs/records/_01_verification_records.md#boss-frozen-eval-20261112)。
+默认 `eval.py` 仍只评估规则基线。第五步新增 `--policy frozen|compare --model <固定ZIP> --out <全新目录>`，通过生产运行时加载原冻结候选且不训练；compare 使用同画像/seed 比较 PPO 与模拟器 Rule 并保留逐局 JSONL、summary 和实验 manifest（见[发行指南](../docs/guides/boss-local-release.md#4-无重训冻结评估)）。另可通过 `scripts/rl/boss/eval_frozen.py` 对单个冻结产物执行离线评估，两者均为模拟器基线，不能替代 UE 实战成绩。
 
 训练冒烟命令与正式训练示例如下；它们会写入 `models/rl/boss/`，本轮文档整理没有执行训练。
 
@@ -60,6 +42,8 @@
 
 ## 当前部署候选
 
+2026-10-23状态确认：Boss PPO模型仍在开发，以下文件仅是本次验证采用的研发快照，不是已验收的最终模型。Windows包验证和模拟器成绩不代表模型研发完成；后续完成模型研发、选模与正式候选确认后，再更新身份材料、重新构建并验收。当前推理身份固定不限制训练入口继续研发。
+
 以下为 2026-10-19 对本机现存文件的核对，模型身份与选模数字沿用原始记录。本机文件不等于公开仓库已交付模型。
 
 | 项目 | 当前记录 |
@@ -74,7 +58,7 @@
 
 `selection_evaluation` 使用 `base_seed=50000`，aggressive、defensive、evasive 各 300 局，共 900 局；Boss 胜率为 0.8433，分画像 0.553 / 0.977 / 1.0。**这是选模汇总，不能再次充当独立测试集或 UE 成绩。** 未找到对应 900 局逐局原始输出；训练曲线、原选模复现材料和真实独立测试数据仍需整理。2026-09-10 的“3 种子、2/3 达标、眩晕窗口施爆裂”属于旧队友实验，不能作为此 Boss 模型的上线依据，详见[验证记录](../docs/records/_01_verification_records.md)。
 
-`models/` 被 Git 忽略，新克隆没有默认 ZIP。当前没有仓库内可核验的公开下载入口；交付者需提供以上 ZIP、selection、训练 manifest 及依赖记录，并记录实际保管或获取位置。不要用同名空文件或新训练结果替代原候选。获取后在仓库根核对：
+`models/` 被 Git 忽略，新克隆没有默认 ZIP。当前没有仓库内公开模型下载入口；第五步已把原ZIP、selection、训练manifest及依赖随受控Windows运行包交付，本机和服务器私有制品位置、包SHA及取用边界见[本轮验证](../docs/logs/verification-records.md#boss-release-20261023)。Git clone仍只得到源码，模型原件不入Git。不要用同名空文件或新训练结果替代原候选。获取后在仓库根核对：
 
 ```powershell
 Get-FileHash -LiteralPath models/rl/boss/deployment/boss_policy_schema_v4_sim005.zip -Algorithm SHA256
@@ -82,7 +66,7 @@ Get-FileHash -LiteralPath models/rl/boss/deployment/boss_policy_schema_v4_sim005
 
 ## 本地交付与版本发布
 
-2026-10-21用户采纳Boss冻结推理在玩家本机运行：初始程序、依赖、模型和材料随游戏交付，服务器提供可信版本清单和可选更新，训练与在线NPC服务分开调度。首期复用下述独立HTTP服务；ONNX/NNE为后续候选，当前无自动打包/下载/进程管理实现。清单需包含SHA、Schema/动作和游戏/推理运行时兼容性；签名验证、菜单阶段切换、失败回滚及断网行为只在[UE部署说明](https://github.com/YYchainsAw/AesirWarden/blob/main/Docs/02_Design_Doc/TDD/06_Deployment.md)维护，服务端要求见[部署指南](../docs/guides/_07_deployment_guide.md)。正式研究固定模型并关闭自动更新。
+2026-10-21用户采纳Boss冻结推理在玩家本机运行：初始程序、依赖、模型和材料随游戏交付，服务器提供可信版本清单和可选更新，训练与在线NPC服务分开调度。首期复用下述独立HTTP服务；ONNX/NNE为后续候选，第五步新增Windows原生onedir构建和独立EXE校验/自测入口；自动下载和UE进程管理仍待各自实现。清单需包含SHA、Schema/动作和游戏/推理运行时兼容性；签名验证、菜单阶段切换、失败回滚及断网行为只在[UE部署说明](https://github.com/YYchainsAw/AesirWarden/blob/main/Docs/02_Design_Doc/TDD/06_Deployment.md)维护，服务端要求见[部署指南](../docs/guides/_07_deployment_guide.md)。正式研究固定模型并关闭自动更新。
 
 ## 冻结策略 HTTP 服务
 
@@ -92,9 +76,9 @@ Get-FileHash -LiteralPath models/rl/boss/deployment/boss_policy_schema_v4_sim005
 .\.venv\Scripts\python scripts\rl\boss\serve.py
 ```
 
-可用 `--model <实际ZIP路径>` 指定文件，优先于 `AESIR_BOSS_POLICY_MODEL`；默认查找 ZIP 同目录下的 `<ZIP文件名去掉.zip>.training.manifest.json`，也可用 `--manifest <训练manifest路径>` 指定。`GET /health` 返回服务信息；`POST /v1/boss/policy/decide` 接受 Schema 4 观察，返回一个高层动作或 `actionable=false` 的合法暂时无动作。GAS 动作可用性和真实启动、命中、伤害仍由 UE 复核。
+可用 `--model <实际ZIP路径>` 指定文件，优先于 `AESIR_BOSS_POLICY_MODEL`；默认从 `rl/boss/deployment.json` 加载 `balanced` / `aggressive` / `defensive` 多风格冻结归档。`GET /health` 返回服务及 `styles` 归档信息；`POST /v1/boss/policy/decide` 接受 Schema 4 观察和 `style_id`，返回一个高层动作或 `actionable=false` 的合法暂时无动作。GAS 动作可用性和真实启动、命中、伤害仍由 UE 复核。
 
-2026-11-12 起，服务启动必须通过以下校验；缺文件、依赖缺失或任何不一致都会使 lifespan 失败并退出，不会启动可接收推理的服务：
+第五步加载器先按版本库中的 `rl/boss/deployment.json` 验证原 ZIP / selection / training 三份固定 SHA，再核对 Schema、sim/reward、seed、原模型来源、26 项有序特征和 9 动作映射，加载后验证实际模型空间；只接受该受信候选，CPU 线程为 1/1，不训练。health/响应保留 `model_id` 并增加 `model_sha256`、`release_id` 和 `style_id`，health 不暴露本机模型路径。观察拒绝 NaN/Inf，预测必须为 mask 允许的整数动作；全锁态合法暂时无动作。源码 CLI 仅允许 literal loopback，冻结 EXE 只允许 `127.0.0.1`。
 
 - ZIP SHA 必须匹配代码中登记的上述冻结 SHA，不提供忽略校验或任意 SHA 的启动参数。校验和反序列化使用同一份内存快照，避免加载另一次读取的文件内容。
 - 训练 manifest 必须是至多 1 MiB 的 JSON 对象，`schema_version` 为整数 4，`feature_names` 与当前 26 字段顺序完全一致，`actions` 与 9 个枚举名称及整数 ID 完全一致，`simulation_revision` / `reward_revision` 为 `boss-sim-005` / `boss-reward-003`。字段格式沿用训练入口生成的 manifest；不是从 ZIP 文件名推断 Schema。

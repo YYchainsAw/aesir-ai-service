@@ -11,8 +11,9 @@ requires-python = ">=3.12"
 [tool.setuptools.packages.find]
 include = ["app*", "rl*", "scripts*"]
 
+[tool.setuptools.package-data]
+"rl.boss" = ["deployment.json"]
+"app.api.v1" = ["*.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-[tool.setuptools.package-data]
-"app.api.v1" = ["*.html"]

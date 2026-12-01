@@ -19,7 +19,7 @@ from rl.boss.contract import (
 )
 from rl.boss.evaluation import evaluate_policy
 from rl.boss.policy import RuleBossPolicy
-from rl.boss.rewards import REWARD_REVISION, BossRewardWeights
+from rl.boss.rewards import REWARD_REVISION, REWARD_STYLE_PRESETS, get_reward_weights
 from rl.boss.sim import (
     PLAYER_PROFILES,
     SIMULATION_REVISION,
@@ -29,21 +29,31 @@ from rl.boss.sim import (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train the UE-aligned PPO Boss")
-    parser.add_argument("--timesteps", type=int, default=500_000)
+    parser.add_argument("--timesteps", type=int, default=400_000)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--n-envs", type=int, default=8)
-    parser.add_argument("--n-steps", type=int, default=2048)
+    parser.add_argument("--n-steps", type=int, default=1024)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--n-epochs", type=int, default=10)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--gamma", type=float, default=0.99)
     parser.add_argument("--gae-lambda", type=float, default=0.95)
     parser.add_argument("--clip-range", type=float, default=0.2)
-    parser.add_argument("--ent-coef", type=float, default=0.0)
+    parser.add_argument("--ent-coef", type=float, default=0.01)
     parser.add_argument("--vf-coef", type=float, default=0.5)
+    parser.add_argument(
+        "--reward-style",
+        choices=tuple(REWARD_STYLE_PRESETS),
+        default="balanced",
+    )
+    parser.add_argument(
+        "--no-randomize-training",
+        action="store_true",
+        help="disable domain randomization during training resets",
+    )
     parser.add_argument("--eval-episodes", type=int, default=50)
     parser.add_argument("--checkpoint-freq", type=int, default=100_000)
-    parser.add_argument("--periodic-eval-freq", type=int, default=100_000)
+    parser.add_argument("--periodic-eval-freq", type=int, default=50_000)
     parser.add_argument("--periodic-eval-episodes", type=int, default=30)
     parser.add_argument(
         "--tensorboard-log",
@@ -63,7 +73,7 @@ def parse_args() -> argparse.Namespace:
         help="continue training from an existing MaskablePPO .zip checkpoint",
     )
     parser.add_argument("--out", type=Path, default=Path("models/rl/boss"))
-    parser.add_argument("--name", default="ppo_boss_schema_v4")
+    parser.add_argument("--name", default="ppo_boss_schema_v4_sim007")
     return parser.parse_args()
 
 
@@ -117,6 +127,9 @@ def main() -> None:
     if args.resume is not None and not args.resume.exists():
         raise SystemExit(f"resume checkpoint does not exist: {args.resume}")
 
+    reward_weights = get_reward_weights(args.reward_style)
+    randomize_training = not args.no_randomize_training
+
     args.out.mkdir(parents=True, exist_ok=True)
     model_path = args.out / args.name
     checkpoint_dir = args.out / "checkpoints" / args.name
@@ -135,7 +148,11 @@ def main() -> None:
         AesirBossEnv,
         n_envs=args.n_envs,
         seed=args.seed,
-        env_kwargs={"profile": "mixed"},
+        env_kwargs={
+            "profile": "mixed",
+            "reward_style": args.reward_style,
+            "randomize_episode": randomize_training,
+        },
         wrapper_class=Monitor,
     )
     tensorboard_log = None if args.disable_tensorboard else str(tensorboard_dir)
@@ -165,7 +182,12 @@ def main() -> None:
             tensorboard_log=tensorboard_log,
         )
     eval_env = Monitor(
-        AesirBossEnv(seed=args.seed + 100_000, profile="mixed")
+        AesirBossEnv(
+            seed=args.seed + 100_000,
+            profile="mixed",
+            reward_style=args.reward_style,
+            randomize_episode=False,
+        )
     )
     eval_env.reset(seed=args.seed + 100_000)
     checkpoint_callback = CheckpointCallback(
@@ -208,6 +230,7 @@ def main() -> None:
         "schema_version": SCHEMA_VERSION,
         "simulation_revision": SIMULATION_REVISION,
         "episode_seed_strategy": EPISODE_SEED_STRATEGY,
+        "randomize_training": randomize_training,
         "simulation_config": asdict(BossSimConfig()),
         "player_profiles": {
             name: asdict(profile) for name, profile in PLAYER_PROFILES.items()
@@ -215,7 +238,8 @@ def main() -> None:
         "feature_names": FEATURE_NAMES,
         "actions": {action.name: action.value for action in BossAction},
         "reward_revision": REWARD_REVISION,
-        "reward_weights": asdict(BossRewardWeights()),
+        "reward_style": args.reward_style,
+        "reward_weights": asdict(reward_weights),
         "seed": args.seed,
         "training_timesteps_requested_this_run": args.timesteps,
         "total_timesteps": model.num_timesteps,
