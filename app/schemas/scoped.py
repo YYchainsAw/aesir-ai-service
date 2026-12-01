@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 from typing import Literal
+from app.schemas.memory import MemoryEntry
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -166,6 +167,9 @@ class _RealtimeRequest(_NpcRequest):
 
 
 class ScopedAgentRequest(_RealtimeRequest):
+    # 阶段 2 v0.5 opt-in：发 "0.5" 异步提交（立即 202，UE 轮询拿终态）；
+    # "0.4" 或不发保持同步 200 行为永久不变。其余请求模型不放开 "0.5"。
+    protocol_version: Literal["0.4", "0.5"] = "0.4"
     world_context: ScopedWorldContext
     text: str | None = Field(default=None, min_length=1, max_length=500)
 
@@ -176,6 +180,8 @@ class ScopedAgentRequest(_RealtimeRequest):
 
 
 class ScopedChatRequest(_RealtimeRequest):
+    # 同上：仅 chat/agent-step 接受 v0.5 异步 opt-in。
+    protocol_version: Literal["0.4", "0.5"] = "0.4"
     text: str = Field(min_length=1, max_length=500)
     game_state: Literal["exploration", "conversation"] = "exploration"
     world_context: ScopedWorldContext | None = None
@@ -184,6 +190,13 @@ class ScopedChatRequest(_RealtimeRequest):
     def _context(self) -> "ScopedChatRequest":
         self._check_world(self.world_context)
         return self
+
+
+class ScopedVoiceChatRequest(ScopedChatRequest):
+    """Internal upload identity; the hash participates in logical-request deduplication."""
+
+    protocol_version: Literal["0.4"] = "0.4"
+    audio_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ScopedWorldEvent(WorldEvent):
@@ -248,6 +261,17 @@ class ScopedExecutionRequest(_NpcRequest):
 
 class ScopedResetRequest(_NpcRequest):
     pass
+
+
+class ScopedForgetRequest(_NpcRequest):
+    entry_ids: list[UUID] = Field(min_length=1, max_length=50)
+
+    @field_validator('entry_ids')
+    @classmethod
+    def _unique_entries(cls, values):
+        if len(set(values)) != len(values):
+            raise ValueError('entry_ids must be unique')
+        return values
 
 
 class ScopedSaveScope(ScopedModel):
@@ -335,6 +359,12 @@ class ScopedChatResponse(ScopedResponseBase):
     memory_layers: dict[str, int] = Field(default_factory=dict)
 
 
+class ScopedVoiceChatResponse(ScopedChatResponse):
+    """Scoped voice chat response with the server-side ASR text."""
+
+    transcribed_text: str
+
+
 class _ScopedControlState(ScopedModel):
     protocol_version: Literal["0.4"]
     scope: ScopedSaveScope
@@ -370,6 +400,16 @@ class ScopedExecutionResponse(ScopedResponseBase):
 class ScopedResetResponse(ScopedResponseBase):
     reset: bool
     cleared_sessions: int = Field(ge=0, strict=True)
+
+
+class ScopedForgetResponse(ScopedResponseBase):
+    forgotten_entry_ids: list[UUID]
+    cleared_sessions: int = Field(ge=0, strict=True)
+
+
+class ScopedMemoryEntriesResponse(ScopedResponseBase):
+    request_id: None = None
+    entries: list[MemoryEntry]
 
 
 class ScopedReadResponseBase(ScopedResponseBase):

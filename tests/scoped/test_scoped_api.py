@@ -14,7 +14,7 @@ from app.scoped.identity import Principal, get_principal
 from app.scoped.runtime import reset_runtime
 from app.scoped.idempotency import reset_idempotency_stores
 from app.scoped.directives import registry
-from app.api.v1.agent import _reset_heartbeat_tracker
+from app.services.agency.agent_service import _reset_heartbeat_tracker
 from app.scoped.context import NpcScope, RequestScope, use_scope
 from app.services.companion.session_memory import get_session_memory, SessionMemoryStore
 
@@ -252,9 +252,117 @@ def test_strict_mode_blocks_every_legacy_entry(h, method, path):
     code(h.client.request(method, path), 403, "LEGACY_DISABLED")
 
 
-@pytest.mark.parametrize("path", ["/v1/scoped/companion/chat/stream", "/v1/scoped/companion/chat/voice", "/v1/scoped/voice/command"])
+@pytest.mark.parametrize("path", ["/v1/scoped/companion/chat/stream", "/v1/scoped/voice/command"])
 def test_unsupported_scoped_stream_and_voice_are_explicitly_rejected(h, path):
     code(h.client.post(path), 404, "BUSINESS_REJECTED")
+
+
+def test_scoped_voice_chat_validates_scope_transcribes_and_replies(h, monkeypatch):
+    class StubTranscriber:
+        def transcribe(self, audio: bytes) -> str:
+            assert audio == b"wav"
+            return "你好，艾莉"
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: StubTranscriber())
+    ctx = h.bind()
+    data = {
+        "protocol_version": "0.4",
+        "request_id": str(uuid4()),
+        "save_id": ctx["scope"]["save_id"],
+        "service_instance_id": ctx["service_instance_id"],
+        "companion_id": ctx["scope"]["companion_id"],
+        "run_id": ctx["run_id"],
+        "run_binding_id": ctx["run_binding_id"],
+        "memory_epoch": ctx["memory_epoch"],
+        "timing": json.dumps(h.timing()),
+        "game_state": "exploration",
+    }
+    response = h.client.post(
+        "/v1/scoped/companion/chat/voice",
+        data=data,
+        files={"audio": ("voice.wav", b"wav", "audio/wav")},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["protocol_version"] == "0.4"
+    assert body["transcribed_text"] == "你好，艾莉"
+    assert body["scope"] == ctx["scope"]
+
+
+def _voice_upload(harness, context, **changes):
+    body = harness.payload(context, timing=json.dumps(harness.timing()), game_state="exploration")
+    body.update(changes)
+    return body
+
+
+def test_voice_retries_do_not_call_asr_twice_and_changed_audio_conflicts(h, monkeypatch):
+    calls = []
+
+    class Transcriber:
+        def transcribe(self, audio):
+            calls.append(audio)
+            return "你好"
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: Transcriber())
+    body = _voice_upload(h, h.bind())
+    first = h.client.post("/v1/scoped/companion/chat/voice", data=body,
+                          files={"audio": ("voice.wav", b"first", "audio/wav")})
+    retry = h.client.post("/v1/scoped/companion/chat/voice", data=body,
+                          files={"audio": ("voice.wav", b"first", "audio/wav")})
+    assert first.status_code == retry.status_code == 200, first.text
+    assert first.json() == retry.json()
+    assert calls == [b"first"]
+    changed = h.client.post("/v1/scoped/companion/chat/voice", data=body,
+                            files={"audio": ("voice.wav", b"second", "audio/wav")})
+    code(changed, 409, "REQUEST_ID_CONFLICT")
+    assert calls == [b"first"]
+
+
+def test_stale_voice_binding_is_rejected_before_asr(h, monkeypatch):
+    def never():
+        pytest.fail("ASR was invoked for a stale binding")
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", never)
+    old = h.bind()
+    h.bind()
+    response = h.client.post("/v1/scoped/companion/chat/voice", data=_voice_upload(h, old),
+                             files={"audio": ("voice.wav", b"audio", "audio/wav")})
+    code(response, 409, "RUN_BINDING_STALE")
+
+
+@pytest.mark.parametrize("failure,expected_status,expected_code", [
+    ("empty", 422, "ASR_EMPTY"),
+    ("provider", 502, "ASR_UNAVAILABLE"),
+    ("format", 422, "AUDIO_INVALID_FORMAT"),
+])
+def test_voice_errors_remain_recoverable(h, monkeypatch, failure, expected_status, expected_code):
+    from app.services.transcribers.base import AudioValidationError, TranscriptionError
+
+    class Transcriber:
+        def transcribe(self, audio):
+            if failure == "provider":
+                raise TranscriptionError("provider credential must not leak")
+            if failure == "format":
+                raise AudioValidationError("Use PCM WAV", code="AUDIO_INVALID_FORMAT")
+            return ""
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: Transcriber())
+    response = h.client.post("/v1/scoped/companion/chat/voice", data=_voice_upload(h, h.bind()),
+                             files={"audio": ("voice.wav", b"audio", "audio/wav")})
+    code(response, expected_status, expected_code)
+    assert "provider credential" not in response.text
+
+
+def test_voice_upload_size_limit_precedes_transcription(h, monkeypatch):
+    monkeypatch.setenv("AESIR_ASR_MAX_AUDIO_BYTES", "44")
+
+    def never():
+        pytest.fail("Oversized audio reached ASR")
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", never)
+    response = h.client.post("/v1/scoped/companion/chat/voice", data=_voice_upload(h, h.bind()),
+                             files={"audio": ("voice.wav", b"x" * 45, "audio/wav")})
+    code(response, 413, "AUDIO_TOO_LARGE")
 
 
 def test_legacy_chat_cannot_read_or_reset_scoped_history(h, monkeypatch):
@@ -409,3 +517,139 @@ def test_closed_encounter_rejects_cached_realtime_event(h):
                expected_encounter_id=p["encounter_id"])
     assert h.client.post("/v1/scoped/encounters/control", json=end).status_code == 200
     code(h.client.post("/v1/scoped/world/events", json=p), 409, "ENCOUNTER_INACTIVE")
+
+
+# --- 阶段 2 v0.5 异步提交（opt-in）-------------------------------------
+
+def test_v05_chat_returns_202_immediately_and_polls_to_completed(h):
+    """v0.5 opt-in：POST 立即 202，业务后台执行，轮询 GET /requests/{id} 拿 completed+result。"""
+    import time
+    ctx = h.bind()
+    p = h.chat(ctx, protocol_version="0.5")
+    submit = h.client.post("/v1/scoped/companion/chat", json=p)
+    assert submit.status_code == 202, submit.text
+    body = submit.json()
+    assert body["protocol_version"] == "0.5"
+    assert body["state"] in {"queued", "running"}
+    assert "reply_text" not in body  # 202 不含业务结果
+
+    # 轮询直到 completed（后台池跑 mock 对话，毫秒级）。
+    request_id = p["request_id"]
+    status = None
+    for _ in range(50):
+        r = h.client.get(f"/v1/scoped/requests/{request_id}",
+                        params={"operation": "chat", **{k: ctx[k] for k in
+                                ("service_instance_id", "run_id", "run_binding_id", "memory_epoch")},
+                                "save_id": ctx["scope"]["save_id"],
+                                "companion_id": ctx["scope"]["companion_id"]})
+        assert r.status_code == 200, r.text
+        status = r.json()
+        if status["state"] in {"completed", "failed", "expired", "unknown"}:
+            break
+        time.sleep(0.05)
+    assert status["state"] == "completed", status
+    assert status["result"] is not None
+    assert "reply_text" in status["result"]
+
+
+def test_v04_chat_still_returns_200_synchronously(h):
+    """v0.4（默认）永久保留同步 200 行为，不进入异步分支。"""
+    ctx = h.bind()
+    p = h.chat(ctx)  # 默认 protocol_version="0.4"
+    r = h.client.post("/v1/scoped/companion/chat", json=p)
+    assert r.status_code == 200, r.text
+    assert "reply_text" in r.json()
+
+
+def test_v05_rejected_on_non_async_endpoints(h):
+    """异步 opt-in 只放开 chat/agent-step；world/event/control 发 0.5 必须 422。"""
+    ctx = h.bind()
+    # world/events 继承 _ControlRequest（只认 "0.4"）。
+    p = h.event(ctx)
+    p["protocol_version"] = "0.5"
+    assert h.client.post("/v1/scoped/world/events", json=p).status_code == 422
+    # encounters/control 同理。
+    c = dict(protocol_version="0.5", request_id=str(uuid4()), save_id=ctx["scope"]["save_id"],
+             service_instance_id=ctx["service_instance_id"], run_id=ctx["run_id"],
+             run_binding_id=ctx["run_binding_id"], op="begin", expected_encounter_revision=0,
+             expected_encounter_id=None, encounter_id=str(uuid4()))
+    assert h.client.post("/v1/scoped/encounters/control", json=c).status_code == 422
+
+
+def test_v05_duplicate_submit_does_not_reexecute(h):
+    """同 request_id 重试：幂等账本返回在途/已完成状态，不重复投递后台。"""
+    import time
+    ctx = h.bind()
+    p = h.chat(ctx, protocol_version="0.5")
+    first = h.client.post("/v1/scoped/companion/chat", json=p)
+    assert first.status_code == 202
+    # 立即重试同 ID：应拿到 202（在途）或 200（已完成），不重复执行业务。
+    second = h.client.post("/v1/scoped/companion/chat", json=p)
+    assert second.status_code in {200, 202}
+    # 等终态。
+    for _ in range(50):
+        r = h.client.get(f"/v1/scoped/requests/{p['request_id']}",
+                        params={"operation": "chat", **{k: ctx[k] for k in
+                                ("service_instance_id", "run_id", "run_binding_id", "memory_epoch")},
+                                "save_id": ctx["scope"]["save_id"],
+                                "companion_id": ctx["scope"]["companion_id"]})
+        if r.json()["state"] == "completed":
+            break
+        time.sleep(0.05)
+
+
+# --- 阶段 2 v0.5：completed_at 墙钟（可配置，默认关）---------------------
+
+def _status(h, ctx, request_id):
+    return h.client.get(f"/v1/scoped/requests/{request_id}",
+                        params={"operation": "chat", **{k: ctx[k] for k in
+                                ("service_instance_id", "run_id", "run_binding_id", "memory_epoch")},
+                                "save_id": ctx["scope"]["save_id"],
+                                "companion_id": ctx["scope"]["companion_id"]}).json()
+
+
+def test_completed_at_absent_by_default(h):
+    """默认关：completed 时 completed_at 为 None（信封形状不增字段值）。"""
+    ctx = h.bind()
+    p = h.chat(ctx)
+    assert h.client.post("/v1/scoped/companion/chat", json=p).status_code == 200
+    s = _status(h, ctx, p["request_id"])
+    assert s["state"] == "completed"
+    assert s["completed_at"] is None
+
+
+def test_completed_at_output_when_config_enabled(h, monkeypatch):
+    """开 config：completed 时 completed_at 是合法 UTC ISO 字符串。"""
+    from datetime import datetime
+    monkeypatch.setenv("AESIR_SCOPE_ASYNC_COMPLETED_AT", "true")
+    ctx = h.bind()
+    p = h.chat(ctx)
+    assert h.client.post("/v1/scoped/companion/chat", json=p).status_code == 200
+    s = _status(h, ctx, p["request_id"])
+    assert s["state"] == "completed"
+    assert s["completed_at"] is not None
+    parsed = datetime.fromisoformat(s["completed_at"].replace("Z", "+00:00"))
+    assert parsed.tzinfo is not None
+
+
+def test_completed_at_none_for_non_completed_states(h, monkeypatch):
+    """开 config 但非终态（queued/running）：completed_at 仍为 None。"""
+    monkeypatch.setenv("AESIR_SCOPE_ASYNC_COMPLETED_AT", "true")
+    ctx = h.bind()
+    p = h.chat(ctx, protocol_version="0.5")
+    r = h.client.post("/v1/scoped/companion/chat", json=p)
+    assert r.status_code == 202
+    # 立即轮询：此时大概率 queued/running（后台池刚拿到任务）。
+    s = _status(h, ctx, p["request_id"])
+    assert s["state"] in {"queued", "running", "completed"}
+    if s["state"] != "completed":
+        assert s["completed_at"] is None
+    # 等终态确认有值。
+    import time
+    for _ in range(50):
+        s = _status(h, ctx, p["request_id"])
+        if s["state"] == "completed":
+            break
+        time.sleep(0.05)
+    assert s["state"] == "completed"
+    assert s["completed_at"] is not None

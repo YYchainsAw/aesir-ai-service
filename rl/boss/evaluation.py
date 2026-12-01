@@ -181,6 +181,7 @@ def evaluate_policy(
     episodes_per_profile: int = 20,
     base_seed: int = 0,
     episode_sink: Callable[[EpisodeMetrics], None] | None = None,
+    on_episode: Callable[[EpisodeMetrics], None] | None = None,
 ) -> EvaluationReport:
     if episodes_per_profile <= 0:
         raise ValueError("episodes_per_profile must be positive")
@@ -192,6 +193,8 @@ def evaluate_policy(
             episodes.append(episode)
             if episode_sink is not None:
                 episode_sink(episode)
+            if on_episode is not None:
+                on_episode(episode)
     results_by_profile: dict[str, dict[str, int]] = {}
     for episode in episodes:
         profile_results = results_by_profile.setdefault(episode.player_profile, {})

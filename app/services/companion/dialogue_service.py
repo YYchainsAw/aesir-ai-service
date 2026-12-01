@@ -5,6 +5,7 @@ from collections.abc import Iterator
 
 from app.scoped.storage import guarded_commit
 from app.scoped.hooks import final_generation_commit
+from app.scoped.trace import measure_stage, record_trace
 
 from app.schemas.companion_dialogue import (
     CompanionDialogueRequest,
@@ -27,13 +28,8 @@ from app.services.memory.retrieval import retrieve, retrieve_impressions
 from app.services.memory.topics import extract_topics, looks_salient
 
 
-def create_dialogue_reply(request: CompanionDialogueRequest) -> CompanionDialogueResponse:
-    """按 YAML 人设选择 LLM；不可用时回退到 YAML 分类候选回复。
-
-    记忆接入（SDD T028）：检索长期记忆注入 LLM prompt；回复后把该轮写入短期
-    记忆。记忆体系任何故障都降级为「无记忆继续对话」（FR-011 / T030），
-    绝不因记忆问题中断玩家流程。
-    """
+def _prepare_dialogue(request):
+    """One source for profile/history/recall/stage across sync and SSE."""
     # 按 companion_id 路由到已登记角色；未登记抛 UnknownCompanionError → 404（FR-044）。
     profile = get_registered_profile(request.companion_id)
     game_id = profile.game_name.lower()
@@ -41,9 +37,49 @@ def create_dialogue_reply(request: CompanionDialogueRequest) -> CompanionDialogu
     memory = get_session_memory(get_settings().dialogue_history_turns)
     history = memory.history(request.session_id, companion_id=request.companion_id) if request.session_id else ()
 
-    memories = _recall(request.companion_id, game_id=game_id)
-    impressions = _recall_impressions(request.companion_id, history, game_id=game_id)
+    with measure_stage('memory_retrieval'):
+        memories = _recall(request.companion_id, game_id=game_id, query=request.text,
+                           display_name=profile.display_name)
+        impressions = _recall_impressions(request.companion_id, history, game_id=game_id)
+    record_trace('memory_retrieved', entries=len(memories), impressions=len(impressions))
     stage = _relationship_stage(request.companion_id, game_id=game_id)
+
+    return profile, game_id, history, memories, impressions, stage
+
+
+def _complete_reply(request, response, *, profile, stage, memories, impressions, game_id, service=None):
+    """Commit only a complete reply; incomplete SSE never calls this helper."""
+    response.relationship_stage = stage
+    response.relationship_stage_display = _relationship_stage_display(stage)
+    _annotate_observability(response, profile,
+                            memories=memories, impressions=impressions)
+    fields = {name: getattr(service, 'last_' + name, None) if response.source == 'llm' else None for name in (
+        'topics', 'facts', 'corrected_fact_ids', 'salient', 'reply_topics', 'relationship_signal',
+        'style_violations')}
+    fields['style_violations'] = getattr(service, 'last_style_violations', None)
+    response.relationship_delta = _record_turn(
+        request, response, **fields, injected_topics=[item.topic for item in impressions],
+        injected_entry_ids=tuple(str(entry.entry_id) for entry in memories),
+        relationship_stage=stage, memory_cited=bool(memories),
+        fallback_reason=getattr(service, 'last_fallback_reason', None),
+        lore_lookup=_lookup_signal(getattr(service, 'last_lookup', None)), game_id=game_id,
+        correction_targets=frozenset(entry.entry_id for entry in memories
+                                     if entry.source in {"player_statement", "promise"}
+                                     and entry.superseded_by is None)
+                           if response.source == "llm" else frozenset(),
+    )
+    return response
+
+
+def create_dialogue_reply(request: CompanionDialogueRequest) -> CompanionDialogueResponse:
+    """按 YAML 人设选择 LLM；不可用时回退到 YAML 分类候选回复。
+
+    记忆接入（SDD T028）：检索长期记忆注入 LLM prompt；回复后把该轮写入短期
+    记忆。记忆体系任何故障都降级为「无记忆继续对话」（FR-011 / T030），
+    绝不因记忆问题中断玩家流程。
+    """
+    profile, game_id, history, memories, impressions, stage = _prepare_dialogue(request)
+    service = None
 
     if get_settings().companion_backend == "llm":
         service = LLMCompanionDialogueService(profile=profile)
@@ -56,44 +92,14 @@ def create_dialogue_reply(request: CompanionDialogueRequest) -> CompanionDialogu
                 relationship_stage=stage,
                 world_context=request.world_context,
             )
-            topics = service.last_topics
-            facts = service.last_facts
-            salient = service.last_salient
-            reply_topics = service.last_reply_topics
-            relationship_signal = service.last_relationship_signal
-        except LLMClientError:
+        except LLMClientError as error:
+            service.last_fallback_reason = _fallback_reason(error, service)
             response = _create_mock_dialogue_reply(request, profile=profile, source="fallback")
-            topics = None
-            facts = None
-            salient = None
-            reply_topics = None
-            relationship_signal = None
     else:
         response = _create_mock_dialogue_reply(request, profile=profile, source="mock")
-        topics = None
-        facts = None
-        salient = None
-        reply_topics = None
-        relationship_signal = None
-    response.relationship_stage = stage
-    response.relationship_stage_display = _relationship_stage_display(stage)
-    _annotate_observability(response, profile, memories=memories, impressions=impressions)
-    response.relationship_delta = _record_turn(
-        request,
-        response,
-        topics=topics,
-        facts=facts,
-        salient=salient,
-        reply_topics=reply_topics,
-        relationship_signal=relationship_signal,
-        injected_topics=[i.topic for i in impressions],
-        style_violations=getattr(service, "last_style_violations", None) if get_settings().companion_backend == "llm" else None,
-        lore_lookup=_lookup_signal(getattr(service, "last_lookup", None)) if get_settings().companion_backend == "llm" else None,
-        relationship_stage=stage,
-        memory_cited=bool(memories),
-        game_id=game_id,
-    )
-    return response
+    return _complete_reply(request, response, profile=profile, stage=stage, memories=memories,
+                           impressions=impressions, game_id=game_id, service=service)
+
 
 
 def stream_dialogue_reply(request: CompanionDialogueRequest) -> Iterator[StreamEvent]:
@@ -106,15 +112,7 @@ def stream_dialogue_reply(request: CompanionDialogueRequest) -> Iterator[StreamE
     注意：本函数是普通函数（不是生成器），人设校验在调用时立即执行，
     未知名伴的 404 得以在 SSE 响应头发出之前抛出。
     """
-    profile = get_registered_profile(request.companion_id)
-    game_id = profile.game_name.lower()
-
-    memory = get_session_memory(get_settings().dialogue_history_turns)
-    history = memory.history(request.session_id, companion_id=request.companion_id) if request.session_id else ()
-
-    memories = _recall(request.companion_id, game_id=game_id)
-    impressions = _recall_impressions(request.companion_id, history, game_id=game_id)
-    stage = _relationship_stage(request.companion_id, game_id=game_id)
+    profile, game_id, history, memories, impressions, stage = _prepare_dialogue(request)
 
     if get_settings().companion_backend != "llm":
         return _stream_mock_reply(
@@ -141,10 +139,11 @@ def _stream_llm_reply(
     memories: list[MemoryEntry],
     impressions: list,
     stage: str,
+    game_id: str,
 ) -> Iterator[StreamEvent]:
     service = LLMCompanionDialogueService(profile=profile)
-    game_id = profile.game_name.lower()
     emitted_delta = False
+    delta_parts: list[str] = []
     try:
         for event in service.stream_reply(
             request,
@@ -156,33 +155,36 @@ def _stream_llm_reply(
         ):
             if event.kind == "delta":
                 emitted_delta = True
+                delta_parts.append(event.text)
                 yield event
                 continue
-            event.response.relationship_delta = _record_turn(
-                request,
-                event.response,
-                topics=service.last_topics,
-                facts=service.last_facts,
-                salient=service.last_salient,
-                reply_topics=service.last_reply_topics,
-                relationship_signal=service.last_relationship_signal,
-                injected_topics=[i.topic for i in impressions],
-                style_violations=service.last_style_violations,
-                lore_lookup=_lookup_signal(getattr(service, "last_lookup", None)),
-                game_id=game_id,
-            )
-            _annotate_observability(
-                event.response, profile, memories=memories, impressions=impressions
-            )
-            yield _with_stage(event, stage)
+            _complete_reply(request, event.response, profile=profile, stage=stage, memories=memories,
+                            impressions=impressions, game_id=game_id, service=service)
+            yield event
             return
-    except LLMClientError:
+    except LLMClientError as error:
+        service.last_fallback_reason = _fallback_reason(error, service)
         if emitted_delta:
+            # Partial output remains observable, including transport failures;
+            # incomplete turns never enter session or long-term memory.
+            blocked = getattr(service, "last_style_violations", None) or []
+            record_turn_signal(
+                request.companion_id, request.session_id,
+                player_text=request.text, reply_text="".join(delta_parts),
+                source="llm_blocked" if blocked else "llm_interrupted",
+                emotion_id="", gesture_id="", facial_expression_id="",
+                game_state=request.game_state,
+                previous_player_texts=[t.user_text for t in history],
+                previous_reply_texts=[t.reply_text for t in history],
+                style_violations=blocked, game_id=game_id,
+                fallback_reason=service.last_fallback_reason, turn_complete=False,
+            )
             yield StreamEvent(kind="error", text="LLM stream interrupted; this turn is incomplete.")
             return
         yield from _stream_mock_reply(
             request, profile=profile, source="fallback", stage=stage,
-            memories=memories, impressions=impressions, game_id=profile.game_name.lower(),
+            memories=memories, impressions=impressions, game_id=game_id,
+            service=service,
         )
 
 
@@ -195,21 +197,39 @@ def _stream_mock_reply(
     memories: list[MemoryEntry],
     impressions: list,
     game_id: str,
+    service=None,
 ) -> Iterator[StreamEvent]:
     """mock / fallback 流式输出：单 delta（全文）+ meta，保持客户端体验一致。"""
     response = _create_mock_dialogue_reply(request, profile=profile, source=source)
-    _record_turn(request, response, game_id=game_id)
-    _annotate_observability(response, profile, memories=memories, impressions=impressions)
+    _complete_reply(request, response, profile=profile, stage=stage, memories=memories,
+                    impressions=impressions, game_id=game_id, service=service)
     if response.reply_text:
         yield StreamEvent(kind="delta", text=response.reply_text)
-    yield _with_stage(StreamEvent(kind="meta", response=response), stage)
+    yield StreamEvent(kind="meta", response=response)
 
 
-def _with_stage(event: StreamEvent, stage: str) -> StreamEvent:
-    if event.response is not None:
-        event.response.relationship_stage = stage
-        event.response.relationship_stage_display = _relationship_stage_display(stage)
-    return event
+def _fallback_reason(error, service):
+    """Stable categories only; never log provider messages or credentials."""
+    import httpx
+    if getattr(service, 'last_style_violations', None):
+        return 'style_guard'
+    cause = error
+    seen = set()
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, httpx.TimeoutException):
+            return 'upstream_timeout'
+        if isinstance(cause, httpx.HTTPStatusError):
+            status = cause.response.status_code
+            return ('upstream_auth' if status in (401, 403) else
+                    'upstream_rate_limit' if status == 429 else 'upstream_http')
+        if isinstance(cause, (ValueError, KeyError, TypeError)):
+            return 'invalid_response'
+        cause = cause.__cause__
+    return 'upstream_error_unspecified'
+
+
+
 
 
 def _relationship_stage_display(stage: str) -> str:
@@ -271,10 +291,14 @@ def _record_turn(
     *,
     topics: list[str] | None = None,
     facts: list[str] | None = None,
+    corrected_fact_ids: list[str] | None = None,
+    correction_targets: frozenset | None = None,
     salient: bool | None = None,
     reply_topics: list[str] | None = None,
     relationship_signal: str | None = None,
     injected_topics: list[str] | None = None,
+    injected_entry_ids: tuple[str, ...] = (),
+    fallback_reason: str | None = None,
     style_violations: list[str] | None = None,
     relationship_stage: str = "",
     memory_cited: bool | None = None,
@@ -299,42 +323,89 @@ def _record_turn(
     """
     memory = get_session_memory(get_settings().dialogue_history_turns)
     prior_history = memory.history(request.session_id, companion_id=request.companion_id) if request.session_id else ()
+    context_refs = [*(f'e:{value}' for value in injected_entry_ids)]
+    for turn in prior_history:
+        context_refs.extend(f'e:{value}' for value in turn.entry_ids)
+        context_refs.extend(f'r:{value}' for value in (turn.request_id, *turn.prior_request_ids) if value)
+        if turn.unattributed_context or not turn.request_id:
+            context_refs.append('')
+    if injected_topics:
+        try:
+            context_snapshot = get_memory_store(request.companion_id, game_id=game_id).snapshot()
+            for topic in injected_topics:
+                context_refs.extend(context_snapshot._memory_links.get(topic, ['']))
+        except MemoryStoreError:
+            context_refs.append('')
+    context_refs = list(dict.fromkeys(context_refs))
     _note_runtime(request, response)
-    if request.session_id:
-        # 情绪一并落窗口：下一轮把它作为「当前心情」注入，情绪才有惯性
-        # （mock/回退路径同样有 emotion_id，故降级时也延续）。
-        memory.record(
-            request.session_id,
-            request.text,
-            response.reply_text,
-            emotion_id=response.emotion_id,
-            companion_id=request.companion_id,
+    # 六修（#110 后续）：style_guard 拦截轮（style_violations 非空）的玩家输入
+    # 是出戏探针（"系统/指令/npc 区别"等），不是真实对话内容——跳过玩家侧
+    # topics/salient/fact 挖掘，否则探针碎片会被挖成"玩家印象"注入后续 prompt。
+    blocked = bool(style_violations)
+    correction_counts = None
+    if not blocked:
+        if topics is None:
+            topics = extract_topics(request.text)
+        if salient is None:
+            salient = looks_salient(request.text)
+        if salient:
+            _remember_fact(request.companion_id, request.text, game_id=game_id)
+        _grounded_count, facts_rejected = _remember_facts(
+            request.companion_id,
+            facts or [],
+            # 接地来源 = 玩家本轮原话 + 近期真说过的玩家发言（跨轮拼出的复合事实
+            # 也能落地，但凭空捏造的仍会被拦下）。
+            sources=[request.text, *(t.user_text for t in reversed(prior_history))],
+            game_id=game_id,
         )
-    if topics is None:
-        topics = extract_topics(request.text)
-    if salient is None:
-        salient = looks_salient(request.text)
-    if salient:
-        _remember_fact(request.companion_id, request.text, game_id=game_id)
-    _grounded_count, facts_rejected = _remember_facts(
-        request.companion_id,
-        facts or [],
-        # 接地来源 = 玩家本轮原话 + 近期真说过的玩家发言（跨轮拼出的复合事实
-        # 也能落地，但凭空捏造的仍会被拦下）。
-        sources=[request.text, *(t.user_text for t in prior_history)],
-        game_id=game_id,
-    )
-    salience_boost = _care_scaled_boost(request.companion_id, game_id=game_id) if salient else None
-    _remember_turn(
-        request.companion_id, topics, salient=salient, salience_boost=salience_boost, game_id=game_id
-    )
+        # #101 矛盾纠错：玩家改口时，把被纠正的旧事实标记为 superseded（检索时跳过）
+        # 现在用 LLM 回传的短 ID 直接定位 entry（不再靠文本 dedup_key 匹配——
+        # 实测 LLM 改写措辞会导致匹配失败，新老矛盾同时注入 prompt）。
+        if corrected_fact_ids:
+            store = get_memory_store(request.companion_id, game_id=game_id)
+            candidates = list(dict.fromkeys(corrected_fact_ids))
+            applied = sum(store.mark_superseded_by_entry_id(
+                old_id, allowed_entry_ids=correction_targets or frozenset(),
+                allowed_sources=frozenset({"player_statement", "promise"}),
+            ) for old_id in candidates)
+            correction_counts = {"proposed": len(candidates), "applied": applied,
+                                 "rejected": len(candidates) - applied}
+        salience_boost = _care_scaled_boost(request.companion_id, game_id=game_id) if salient else None
+        _remember_turn(
+            request.companion_id, topics, salient=salient, salience_boost=salience_boost, game_id=game_id
+        )
+    else:
+        topics = []
+        salient = False
+        _grounded_count, facts_rejected = 0, 0
+        salience_boost = None
+    if corrected_fact_ids is not None and correction_counts is None:
+        correction_counts = {"proposed": len(set(corrected_fact_ids)), "applied": 0,
+                             "rejected": len(set(corrected_fact_ids))}
     if reply_topics is None:
         # mock/回退路径没有 LLM 自述主题，规则提取兜底（玩家侧规则路径维持现状）。
         reply_topics = extract_topics(response.reply_text)
     if reply_topics:
         # 艾莉自己的话也入印象，但标 origin=companion——注入时按「她说过的话」
         # 而非「玩家提过的话题」措辞，避免她把自己的话记成玩家说的。
-        _remember_turn(request.companion_id, reply_topics, origin="companion", game_id=game_id)
+        _remember_turn(request.companion_id, reply_topics, origin="companion", game_id=game_id,
+                       context_refs=tuple(context_refs))
+
+    if request.session_id:
+        from app.services.memory.attribution import current_references
+        refs = []
+        unknown_context = '' in context_refs
+        try:
+            snapshot = get_memory_store(request.companion_id, game_id=game_id).snapshot()
+            refs = current_references(snapshot)
+        except MemoryStoreError:
+            unknown_context = True
+        memory.record(request.session_id, request.text, response.reply_text,
+                      emotion_id=response.emotion_id, companion_id=request.companion_id,
+                      entry_ids=tuple(dict.fromkeys([*injected_entry_ids,
+                                                   *(ref[2:] for ref in [*refs, *context_refs] if ref.startswith('e:'))])),
+                      context_request_ids=tuple(ref[2:] for ref in context_refs if ref.startswith('r:')),
+                      unattributed_context=unknown_context)
 
     # 关系信号先落地拿到本轮实际 delta（冷却/日上限可能吃掉），再随信号一并
     # 落盘——FIX-13：sentiment（LLM 判定）与 relationship_delta（实收）配对
@@ -365,7 +436,9 @@ def _record_turn(
         relationship_delta=delta,
         relationship_reason=relationship_reason,
         lore_lookup=lore_lookup,
+        memory_corrections=correction_counts,
         facts_rejected=facts_rejected or None,
+        fallback_reason=fallback_reason,
         game_id=game_id,
     )
     return delta
@@ -413,10 +486,11 @@ def _apply_relationship_signal(
         return 0, "store_error"
 
 
-def _recall(companion_id: str, *, game_id: str) -> list[MemoryEntry]:
+def _recall(companion_id: str, *, game_id: str, query: str | None = None,
+            display_name: str = "她") -> list[MemoryEntry]:
     """检索长期记忆（预算内）；故障降级为空列表（FR-011）。"""
     try:
-        return retrieve(get_memory_store(companion_id, game_id=game_id))
+        return retrieve(get_memory_store(companion_id, game_id=game_id), query=query, display_name=display_name)
     except MemoryStoreError:
         return []
 
@@ -456,12 +530,14 @@ def _remember_turn(
     salient: bool = False,
     salience_boost: float | None = None,
     origin: str = "player",
+    context_refs: tuple[str, ...] = (),
     game_id: str,
 ) -> None:
     """把本轮主题写入模糊印象（频率强化）；写失败静默降级（服务继续，不记得而已）。"""
     try:
         get_memory_store(companion_id, game_id=game_id).record_mention(
-            topics, salient=salient, salience_boost=salience_boost, origin=origin
+            topics, salient=salient, salience_boost=salience_boost, origin=origin,
+            **({'context_refs':context_refs} if context_refs else {}),
         )
     except MemoryStoreError:
         pass
@@ -505,13 +581,22 @@ def _remember_facts(
     if not grounded:
         return 0, rejected
     try:
+        # Only cross-turn extractions need older player-turn dependencies.
+        from app.scoped.context import current_scope
+        scope = current_scope()
+        history = get_session_memory(get_settings().dialogue_history_turns).history(
+            str(scope.session_id), companion_id) if scope else ()
+        def dependencies(fact):
+            if sources and is_grounded(fact, sources[:1]):
+                return []
+            return [f'trace.depends_on_request_id={turn.request_id}' for turn in history if turn.request_id]
         get_memory_store(companion_id, game_id=game_id).record_facts(
             [
                 MemoryEntry(
                     content=fact,
                     importance="normal",
                     source="player_statement",
-                    tags=["dialogue", "fact"],
+                    tags=["dialogue", "fact", "trace.origin=model_extraction", "trace.confirmation=lexically_grounded", *dependencies(fact)],
                 )
                 for fact in grounded
             ]
@@ -529,7 +614,7 @@ def _remember_fact(companion_id: str, player_text: str, *, game_id: str) -> None
                 content=player_text,
                 importance="high",
                 source="player_statement",
-                tags=["dialogue", "salient"],
+                tags=["dialogue", "salient", "trace.origin=verbatim_player", "trace.confirmation=player_text"],
             )
         )
     except MemoryStoreError:

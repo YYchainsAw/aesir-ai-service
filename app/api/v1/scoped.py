@@ -1,14 +1,19 @@
 """v0.4 JSON 边界：可信归属→显式绑定→预算/去重→共享业务→最终屏障。"""
+import hashlib
+import json
 from dataclasses import dataclass
-from uuid import UUID
+from uuid import UUID, uuid4
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+
+from fastapi.responses import JSONResponse
 
 from app.config import get_settings
+from app.scoped import async_pool
 from app.scoped.context import RequestScope, safe_segment, use_scope
 from app.scoped.directives import registry
-from app.scoped.errors import ScopeError
+from app.scoped.errors import PreGenerationError, ScopeError
 from app.scoped.identity import Principal, get_principal, require_permission, resolve_npc_scope
 from app.persistence.auth import use_principal, validate_principal, reserve_request_quota
 from app.persistence.database import database_enabled, read_document, write_document, state_version
@@ -18,17 +23,20 @@ from app.schemas.recovery import (RecoveryStateResponse, RecoveryOperationRespon
                                   RecoveryReceiptsRequest, RecoveryReceiptsResponse)
 from app.scoped.idempotency import get_request_store, get_event_store
 from app.scoped.runtime import get_runtime
-from app.scoped.storage import commit_guard, memory_epoch, reset_memory
+from app.scoped.storage import commit_guard, memory_epoch, reset_memory, forget_memory, read_memory_document
+from app.schemas.scoped import ScopedForgetRequest, ScopedForgetResponse, ScopedMemoryEntriesResponse
 from app.scoped.timing import TimingBudget, current_budget
 from app.scoped.requests import get_coordinator, final_commit
 from app.scoped.trace import request_trace
 from app.schemas.loop import ScopedCancelRequest, ScopedCancelResponse, ScopedRequestStatusResponse, ScopedDirectiveStateResponse
 from app.schemas.scoped import (
     BindRunRequest, EndRunRequest, EncounterControlRequest, ScopedAgentRequest,
-    ScopedChatRequest, ScopedWorldEventRequest, ScopedExecutionRequest, ScopedResetRequest,
+    ScopedChatRequest, ScopedVoiceChatRequest, ScopedWorldEventRequest, ScopedExecutionRequest, ScopedResetRequest,
     ScopedContextResponse, ScopedControlResponse, ScopedAgentResponse,
-    ScopedChatResponse, ScopedWorldEventResponse, ScopedExecutionResponse, ScopedResetResponse, ScopedConsoleStateResponse, ScopedMemoryViewResponse,
+    ScopedChatResponse, ScopedVoiceChatResponse, ScopedWorldEventResponse, ScopedExecutionResponse, ScopedResetResponse, ScopedConsoleStateResponse, ScopedMemoryViewResponse,
 )
+from app.services.transcribers.base import AudioValidationError, TranscriptionError
+from app.services.transcribers.factory import get_transcriber
 
 router = APIRouter(prefix="/v1/scoped", tags=["scoped-v0.4"])
 
@@ -108,6 +116,18 @@ def _execute(request, principal, operation, action):
                 code = "HEARTBEAT_RATE_LIMITED" if error.status_code == 429 else "BUSINESS_REJECTED"
                 raise ScopeError(error.status_code, code, str(error.detail), request.request_id) from error
 
+        # 阶段 2 v0.5：opt-in 异步提交。仅 chat/agent-step 且 protocol_version="0.5"
+        # 进入此分支；其余入口与 "0.4" 请求走同步路径（下方），契约永久保留。
+        async_mode = (
+            getattr(request, "protocol_version", "0.4") == "0.5"
+            and operation in {"chat", "agent-step"}
+        )
+        if async_mode:
+            return _execute_async(
+                request, principal, operation, action, scope,
+                validate=validate, budget=budget, business=business,
+            )
+
         def invoke():
             reserve_request_quota(principal, scope.npc.game_id)
             if operation in {"chat", "agent-step"}:
@@ -129,6 +149,59 @@ def _execute(request, principal, operation, action):
                 )
             ) if operation in {"chat", "agent-step"} else None,
         )
+
+
+def _execute_async(request, principal, operation, action, scope, *,
+                   validate, budget, business):
+    """阶段 2 v0.5：提交线程只做校验/配额/容量准入，立即 202；业务闭包进后台池。
+
+    不做跨进程 work-stealing：闭包只活在接收进程，跨进程只经 Redis 槽位仲裁。
+    UE 轮询 ``GET /v1/scoped/requests/{target_request_id}`` 拿终态（completed 时
+    ``result`` 与同步响应逐字段相同）。
+    """
+    reserve_request_quota(principal, scope.npc.game_id)
+
+    key = (*scope.key, operation, str(request.request_id))
+    store = get_durable_request_store() if database_enabled() else get_request_store()
+
+    # 容量准入（coordinator 占位入队）：失败抛 NotStartedError -> 503，不登记幂等。
+    serial = operation == "chat" or request.text is not None
+    queued_state = get_coordinator().submit(
+        scope, operation, request.request_id, serial=serial, budget=budget, validate=validate,
+    )
+
+    # 幂等账本登记（不等待）：同 request_id 网络重试不重复投递。
+    idem_state, replay = store.begin(key, request, timing=budget, request_id=request.request_id)
+    if idem_state == "complete":
+        # 已完成：直接回放（UE 重试 POST 拿到 200 + 原结果）。
+        return replay
+
+    def background_task():
+        try:
+            result = get_coordinator().run_submitted(
+                scope, operation, request.request_id, business,
+            )
+            store.settle(key, result)
+        except Exception as error:  # noqa: BLE001 - 终态已折进 coordinator/journal
+            store.settle_failure(key, error)
+
+    # 仅首次登记（accepted）才投递后台。running（同 request_id 网络重试）
+    # 时原请求在途，绝不能再投一个闭包——否则两个 worker 会先后占槽把同一
+    # 业务 action 跑两遍。重复 POST 直接回 202 当前状态，UE 轮询拿终态。
+    if idem_state == "accepted":
+        async_pool.submit(background_task)
+
+    # 202 受理信封：不含业务结果；state 只能是 queued/running。
+    # _base 读 current_budget() 取 valid_for_ms——提交线程内需先包进 contextvar
+    # （后台池跑业务时由 coordinator.run_submitted 自行管理 budget context）。
+    from app.scoped.timing import use_budget
+    with use_budget(budget):
+        envelope = {
+            **_base(scope, request.request_id, getattr(request, "world_context", None)),
+            "protocol_version": "0.5",
+            "state": queued_state,
+        }
+    return JSONResponse(status_code=202, content=envelope)
 
 
 def _directive(scope, request, directive):
@@ -201,7 +274,7 @@ def control_encounter(request: EncounterControlRequest, principal: Principal = D
 
 @router.post("/agent/step", response_model=ScopedAgentResponse)
 def agent_step(request: ScopedAgentRequest, principal: Principal = Depends(require_permission("npc:use"))):
-    from app.api.v1.agent import agent_step as legacy_step
+    from app.services.agency.agent_service import agent_step as legacy_step
     from app.schemas.agent_step import AgentStepRequest
 
     def run(scope):
@@ -232,13 +305,106 @@ def chat(request: ScopedChatRequest, principal: Principal = Depends(require_perm
     return _execute(request, principal, "chat", run)
 
 
+@router.post("/companion/chat/voice", response_model=ScopedVoiceChatResponse)
+def voice_chat(
+    audio: UploadFile = File(..., description="WAV/PCM audio supplied by the game client"),
+    protocol_version: str = Form(default="0.4"),
+    request_id: str | None = Form(default=None),
+    save_id: str = Form(...),
+    service_instance_id: str = Form(...),
+    companion_id: str = Form(...),
+    run_id: str = Form(...),
+    run_binding_id: str = Form(...),
+    memory_epoch: str = Form(...),
+    session_id: str | None = Form(default=None),
+    encounter_id: str | None = Form(default=None),
+    game_state: str = Form(default="exploration"),
+    timing: str = Form(..., description="JSON encoded TimingInput"),
+    world_context_json: str | None = Form(default=None),
+    principal: Principal = Depends(require_permission("npc:use")),
+):
+    """Scoped voice chat: authenticate and validate scope before invoking ASR.
+
+    The first release keeps voice synchronous (v0.4).  UE can move to text
+    v0.5 after ASR returns; the server does not expose an unscoped voice path.
+    """
+    if protocol_version != "0.4":
+        raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", "Scoped voice currently supports protocol_version 0.4")
+
+    request_data = {
+        "protocol_version": protocol_version,
+        "request_id": request_id or str(uuid4()),
+        "save_id": save_id,
+        "service_instance_id": service_instance_id,
+        "companion_id": companion_id,
+        "run_id": run_id,
+        "run_binding_id": run_binding_id,
+        "memory_epoch": memory_epoch,
+        "session_id": session_id,
+        "encounter_id": encounter_id,
+        "timing": _parse_form_json(timing, "timing"),
+        "text": "voice_pending",
+        "game_state": game_state,
+        "world_context": _parse_form_json(world_context_json, "world_context") if world_context_json else None,
+    }
+    # Bound the read before creating the in-memory Base64 payload for a provider.
+    audio_bytes = audio.file.read(get_settings().asr_max_audio_bytes + 1)
+    if len(audio_bytes) > get_settings().asr_max_audio_bytes:
+        raise ScopeError(413, "AUDIO_TOO_LARGE", "Audio exceeds the configured byte limit")
+    request_data["audio_sha256"] = hashlib.sha256(audio_bytes).hexdigest()
+    try:
+        request = ScopedVoiceChatRequest.model_validate(request_data)
+    except Exception as error:
+        raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", "Invalid scoped voice request") from error
+
+    # Resolve ownership and current credential before reading audio into ASR.
+    npc = resolve_npc_scope(principal, request.save_id, request.companion_id)
+    with use_principal(principal):
+        validate_principal(principal, npc)
+
+    def run(scope):
+        from app.schemas.companion_dialogue import CompanionDialogueRequest
+        from app.services.companion.dialogue_service import create_dialogue_reply
+
+        # Scope, binding, epoch, quota and idempotency are checked before a paid ASR call.
+        try:
+            text = get_transcriber().transcribe(audio_bytes)
+        except AudioValidationError as error:
+            raise ScopeError(error.status_code, error.code, str(error)) from error
+        except TranscriptionError as error:
+            raise PreGenerationError(502, "ASR_UNAVAILABLE", "Speech transcription is unavailable") from error
+        if not text.strip():
+            raise ScopeError(422, "ASR_EMPTY", "No speech content was recognized")
+        legacy = CompanionDialogueRequest(
+            companion_id=request.companion_id,
+            text=text,
+            game_state=request.game_state,
+            session_id=str(request.session_id),
+            world_context=request.world_context,
+        )
+        output = create_dialogue_reply(legacy).model_dump(mode="json")
+        output.pop("protocol_version", None)
+        output.pop("companion_id", None)
+        return {**output, "transcribed_text": text,
+                **_base(scope, request.request_id, request.world_context)}
+
+    return _execute(request, principal, "chat", run)
+
+
+def _parse_form_json(raw: str, field: str):
+    try:
+        return json.loads(raw)
+    except (TypeError, json.JSONDecodeError) as error:
+        raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", f"Invalid {field} JSON") from error
+
+
 def _event_directive(response):
     from app.schemas.directives.common import DirectiveEnvelope
-    from app.api.v1.agent import _COMBAT_ACTION_TYPE
+    from app.services.agency.agent_service import COMBAT_ACTION_TYPE
     action = response.companion_action
     if action is None or action.type not in ("cast_ability", "follow", "retreat"):
         return None
-    kind = action.type if action.type in ("follow", "retreat") else _COMBAT_ACTION_TYPE.get((action.ability_id or "").rsplit(".", 1)[-1], "")
+    kind = action.type if action.type in ("follow", "retreat") else COMBAT_ACTION_TYPE.get((action.ability_id or "").rsplit(".", 1)[-1], "")
     # 未有同义映射的旧建议仅保留reaction，绝不编造新动作。
     if not kind:
         return None
@@ -255,7 +421,7 @@ def _event_directive(response):
 @router.post("/combat/events", response_model=ScopedWorldEventResponse)
 @router.post("/world/events", response_model=ScopedWorldEventResponse)
 def world_event(request: ScopedWorldEventRequest, principal: Principal = Depends(require_permission("npc:use"))):
-    from app.api.v1.world import report_world_event
+    from app.services.tactical.world_service import report_world_event
     from app.schemas.world_event import WorldEventRequest
 
     def run(scope):
@@ -331,7 +497,7 @@ def console_view(
     memory_epoch_value: UUID = Query(alias="memory_epoch"), session_id: UUID | None = None,
     encounter_id: UUID | None = None, principal: Principal = Depends(require_permission("console:read")),
 ):
-    from app.api.v1.console import console_state, view_memory
+    from app.services.console.query_service import console_state, view_memory
     scope = _query_scope(save_id, companion_id, run_id, run_binding_id, service_instance_id,
                          memory_epoch_value, session_id, encounter_id, principal)
     with use_principal(principal), use_scope(scope), commit_guard(scope):
@@ -342,13 +508,37 @@ def console_view(
 
 @router.post("/console/memory/reset", response_model=ScopedResetResponse)
 def memory_reset(request: ScopedResetRequest, principal: Principal = Depends(require_permission("memory:reset"))):
+    return _memory_change(request, principal)
+
+
+@router.post('/console/memory/forget', response_model=ScopedForgetResponse)
+def memory_forget(request: ScopedForgetRequest, principal: Principal = Depends(require_permission('memory:reset'))):
+    return _memory_change(request, principal, entry_ids=request.entry_ids)
+
+
+@router.get('/console/memory/entries', response_model=ScopedMemoryEntriesResponse)
+def memory_entries(save_id: UUID, companion_id: str, run_id: UUID, run_binding_id: UUID,
+                   service_instance_id: UUID, memory_epoch_value: UUID = Query(alias='memory_epoch'),
+                   session_id: UUID | None = None, encounter_id: UUID | None = None,
+                   principal: Principal = Depends(require_permission('console:read'))):
+    scope = _query_scope(save_id, companion_id, run_id, run_binding_id, service_instance_id,
+                         memory_epoch_value, session_id, encounter_id, principal)
+    with use_principal(principal), use_scope(scope), commit_guard(scope):
+        _, snapshot = read_memory_document(scope.npc)
+        return {**_base(scope), 'entries': [*snapshot.archive, *snapshot.summaries, *snapshot.short_term]}
+
+
+def _memory_change(request, principal, entry_ids=None):
     scope = _scope(request, principal)
     with use_principal(principal), use_scope(scope):
         def apply_reset():
             with commit_guard(scope):
-                result = reset_memory(scope.npc, scope.memory_epoch)
-                output = {**_base(scope, request.request_id), "memory_epoch": str(result["memory_epoch"]),
-                          "reset": True, "cleared_sessions": result["cleared_sessions"]}
+                result = (reset_memory(scope.npc, scope.memory_epoch) if entry_ids is None
+                          else forget_memory(scope.npc, scope.memory_epoch, entry_ids))
+                output = {**_base(scope, request.request_id), 'memory_epoch': str(result['memory_epoch']),
+                          'cleared_sessions': result['cleared_sessions']}
+                output.update({'reset': True} if entry_ids is None else
+                              {'forgotten_entry_ids': result['forgotten_entry_ids']})
                 if database_enabled():
                     # The old epoch was checked on guard entry; the staged
                     # replacement intentionally has a new epoch now.
@@ -370,7 +560,7 @@ def memory_reset(request: ScopedResetRequest, principal: Principal = Depends(req
 
         reset_store = get_durable_request_store() if database_enabled() else get_request_store()
         result = reset_store.execute(
-            (*scope.key, "memory-reset", str(request.request_id)), request, run,
+            (*scope.key, 'memory-reset' if entry_ids is None else 'memory-forget', str(request.request_id)), request, run,
             validate=validate_reset, request_id=request.request_id,
         )
         with get_runtime().guard(scope):
@@ -451,7 +641,8 @@ def recovery_state(save_id: UUID, companion_id: str,
             relationship = read_document("relationship", npc.key)
             return {**_recovery_base(npc), "save_generation": generation["generation"],
                     "memory_epoch": memory["memory_epoch"],
-                    "memory": {key: value for key, value in memory.items() if key != "memory_epoch"},
+                    "memory": {key: value for key, value in memory.items()
+                               if key in {"archive", "summaries", "short_term", "impressions"}},
                     "relationship": relationship}
 
 

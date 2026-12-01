@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
+import uuid
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -26,6 +28,7 @@ from app.scoped.storage import (
 from app.config import get_settings
 from app.schemas.memory import MemoryEntry, MemorySnapshot, TopicImpression
 from app.services.memory.facts import dedup_key
+from app.services.memory.provenance import trace_tags, merge_tags
 from app.services.memory.summarizer import summarize_experiences
 from app.services.memory.topics import extract_topics as _extract_topics
 from app.services.memory.topics import impression_weight as _impression_weight
@@ -112,7 +115,7 @@ class MemoryStore:
 
         try:
             data = json.loads(raw)
-            self._snapshot = MemorySnapshot.model_validate(data)
+            self._snapshot = MemorySnapshot.from_document(data)
         except (json.JSONDecodeError, ValueError):
             # 保留损坏现场，隔离后以空记忆继续（FR-018 同思路的保守恢复）
             self._quarantine()
@@ -131,6 +134,7 @@ class MemoryStore:
         salient: bool = False,
         salience_boost: float | None = None,
         origin: str = "player",
+        context_refs: tuple[str, ...] = (),
     ) -> None:
         """模糊印象：合并同主题计数、刷新权重后落盘；超限淘汰最淡印象。
 
@@ -148,7 +152,7 @@ class MemoryStore:
         with self._lock:
             self._merge_mentions_locked(
                 topics, now=now, salient=salient,
-                salience_boost=salience_boost, origin=origin
+                salience_boost=salience_boost, origin=origin, context_refs=context_refs
             )
             self._evict_impressions_locked()
             self._persist_locked()
@@ -192,6 +196,7 @@ class MemoryStore:
         salient: bool = False,
         salience_boost: float | None = None,
         origin: str = "player",
+        context_refs: tuple[str, ...] = (),
     ) -> None:
         """按主题合并计数并刷新权重（调用方须持锁）。
 
@@ -207,6 +212,8 @@ class MemoryStore:
         仅在首次出现时留痕（她记得自己说过什么），此后只有玩家提及才升级。
         """
         existing = {i.topic: i for i in self._snapshot.impressions}
+        from app.services.memory.attribution import current_references
+        references = [*current_references(self._snapshot), *context_refs]
         for topic in topics:
             if (
                 _is_blocked_topic(topic, self_reference_blacklist=self._self_reference_blacklist)
@@ -215,6 +222,10 @@ class MemoryStore:
                 continue
             effective_boost = salience_boost if salient else None
             prior = existing.get(topic)
+            if prior is None or origin != "companion":
+                previous = self._snapshot._memory_links.get(topic, [""] if prior else [])
+                refs = list(dict.fromkeys([*previous, *(references or [""])]))
+                self._snapshot._memory_links[topic] = refs if len(refs) <= 128 else ["", *refs[-127:]]
             if prior is None:
                 impression = TopicImpression(
                     topic=topic,
@@ -269,6 +280,7 @@ class MemoryStore:
     @guarded_commit
     def append_short_term(self, entry: MemoryEntry) -> None:
         """会话内短期上下文：滚动窗口淘汰最旧。"""
+        entry.tags = trace_tags(entry.tags)
         with self._lock:
             self._snapshot.short_term.append(entry)
             self._snapshot.short_term = self._snapshot.short_term[-self._short_term_limit:]
@@ -283,15 +295,18 @@ class MemoryStore:
         """
         if not entries:
             return
+        for entry in entries:
+            entry.tags = trace_tags(entry.tags)
         with self._lock:
-            existing = {entry.content for entry in self._snapshot.summaries}
-            fresh = [
-                summary
-                for summary in summarize_experiences(entries)
-                if summary.content not in existing
-            ]
-            if not fresh:
-                return
+            existing = {entry.content: entry for entry in self._snapshot.summaries}
+            fresh = []
+            for summary in summarize_experiences(entries):
+                prior = existing.get(summary.content)
+                if prior is not None:
+                    prior.tags = merge_tags(prior.tags, summary.tags)
+                else:
+                    fresh.append(summary)
+                    existing[summary.content] = summary
             self._snapshot.summaries.extend(fresh)
             self._snapshot.summaries = self._evict(
                 self._snapshot.summaries, self._summary_limit
@@ -313,12 +328,15 @@ class MemoryStore:
         """
         if not entries:
             return 0
+        for entry in entries:
+            entry.tags = trace_tags(entry.tags)
         with self._lock:
             index = {dedup_key(e.content): e for e in self._snapshot.archive}
             added = 0
             for entry in entries:
                 prior = index.get(dedup_key(entry.content))
                 if prior is not None:
+                    prior.tags = merge_tags(prior.tags, entry.tags)
                     prior.real_time = entry.real_time
                     if _IMPORTANCE_ORDER.get(entry.importance, 2) < _IMPORTANCE_ORDER.get(
                         prior.importance, 2
@@ -340,6 +358,70 @@ class MemoryStore:
         with self._lock:
             self._snapshot = MemorySnapshot()
             self._persist_locked()
+
+    @guarded_commit
+    def mark_superseded(self, old_content: str, by_entry_id) -> int:
+        """把内容匹配的旧档案条目标记为已被新事实纠正（不删除，检索时跳过）。
+
+        用于玩家改口场景：先说"在港口小镇认识"，后说"没去过港口小镇"。
+        旧条目留档可追溯（audit），但不再注入给 LLM，避免新旧矛盾同时出现。
+        返回标记的条数。
+        """
+        key = dedup_key(old_content)
+        marked = 0
+        with self._lock:
+            for entry in self._snapshot.archive:
+                if dedup_key(entry.content) == key and entry.superseded_by is None:
+                    entry.superseded_by = by_entry_id
+                    marked += 1
+            if marked:
+                self._persist_locked()
+            return marked
+
+    @guarded_commit
+    def mark_superseded_by_entry_id(
+        self, entry_id: str, *, allowed_entry_ids: frozenset | None = None,
+        allowed_sources: frozenset[str] | None = None,
+    ) -> int:
+        """按 LLM 回传的短 ID（``[ID:xxxxxxxx]`` 的前 8 位）标记旧事实为 superseded。
+
+        #101 实测：让 LLM 照抄旧事实原文再走 ``mark_superseded`` 的 dedup_key
+        精确匹配，失败率高——LLM 会换标点/换同义词，导致归档文本和回传文本
+        对不上。改成在 prompt 里给每条记忆标短 ID，让 LLM 直接回传 ID，匹配
+        变成 ``entry_id.hex.startswith(prefix)``，零措辞依赖。
+
+        只接受完整的 8 位 hex 短码或完整 UUID，兼容大小写及 [ID:...] 包裹。
+        短码碰撞、格式不合法、目标未展示或来源不允许时返回 0，不改任何事实。
+        """
+        if not entry_id:
+            return 0
+        # 只处理展示包装与 UUID 连字符，禁止将任意短串或长串截断为授权。
+        raw = entry_id.strip().lower()
+        raw = raw.removeprefix("[id:").removeprefix("[").removesuffix("]")
+        prefix = raw.replace("-", "")
+        if re.fullmatch(r"(?:[0-9a-f]{8}|[0-9a-f]{32})", prefix) is None:
+            return 0
+        # 哨兵 UUID：LLM 纠错路径下我们没有新事实的 entry_id（同轮刚写入），
+        # 用全零 UUID 表示「被 LLM 标记为 superseded，但无具体替代条目引用」。
+        # retrieval 只检查 superseded_by is None，任何非 None 值都会被跳过。
+        sentinel = uuid.UUID("00000000-0000-0000-0000-000000000000")
+        marked = 0
+        with self._lock:
+            matches = [entry for entry in self._snapshot.archive
+                       if entry.superseded_by is None and entry.entry_id.hex.startswith(prefix)]
+            # A short ID collision must never invalidate multiple facts.
+            if len(matches) != 1:
+                return 0
+            entry = matches[0]
+            if allowed_entry_ids is not None and entry.entry_id not in allowed_entry_ids:
+                return 0
+            if allowed_sources is not None and entry.source not in allowed_sources:
+                return 0
+            entry.superseded_by = sentinel
+            marked = 1
+            if marked:
+                self._persist_locked()
+            return marked
 
     @guarded_commit
     def drop_impressions(self, topics: set[str]) -> int:
@@ -387,6 +469,9 @@ class MemoryStore:
 
     def _persist_locked(self) -> None:
         """原子写入（tmp + rename）+ 单版本备份（.bak）。调用方须持锁。"""
+        topics = {item.topic for item in self._snapshot.impressions}
+        self._snapshot._memory_links = {topic: refs for topic, refs in self._snapshot._memory_links.items()
+                                        if topic in topics}
         if self._scope:
             write_memory_document(self._scope, self._epoch, self._snapshot, self._root)
             return
@@ -395,7 +480,7 @@ class MemoryStore:
         except OSError as error:
             raise MemoryStoreError(f"记忆目录不可创建：{self._dir}") from error
 
-        payload = json.dumps(self._snapshot.model_dump(mode="json"), ensure_ascii=False, indent=2)
+        payload = json.dumps(self._snapshot.to_document(), ensure_ascii=False, indent=2)
         tmp = self._path.with_suffix(".json.tmp")
         try:
             tmp.write_text(payload, encoding="utf-8")

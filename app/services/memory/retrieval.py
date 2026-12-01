@@ -1,7 +1,7 @@
 """按预算检索与注入（SDD T027 / FR-009 + 模糊印象层）。
 
 合并档案 + 摘要 + 近期短期三层，按重要性优先、同级按时间新者优先排序，
-在预算（条数）内截断——避免上下文无限增长。模糊印象单独走
+同时应用条数与渲染字符预算；超限整条跳过，不截断事实。模糊印象单独走
 ``retrieve_impressions``：按现算权重排序、占固定小份额（不挤占上面的
 预算），注入为「对玩家常提话题的印象」而非逐字内容。
 
@@ -25,11 +25,15 @@ class _SnapshotProvider(Protocol):
         ...
 
 
-def retrieve(store: _SnapshotProvider, *, budget: int | None = None) -> list[MemoryEntry]:
+def retrieve(store: _SnapshotProvider, *, budget: int | None = None,
+             query: str | None = None, char_budget: int | None = None,
+             display_name: str = "她") -> list[MemoryEntry]:
     """检索注入预算内的记忆条目；故障时返回空列表（降级，不抛异常）。"""
     if budget is None:
         budget = get_settings().memory_injection_budget
-    if budget <= 0:
+    if char_budget is None:
+        char_budget = get_settings().memory_injection_char_budget
+    if budget <= 0 or char_budget <= 0:
         return []
     try:
         snapshot = store.snapshot()
@@ -37,13 +41,33 @@ def retrieve(store: _SnapshotProvider, *, budget: int | None = None) -> list[Mem
         return []
 
     merged = list(snapshot.archive) + list(snapshot.summaries) + list(snapshot.short_term)
+    # 被纠正的旧事实不注入（玩家已改口，新旧矛盾不能同时给 LLM）
+    merged = [e for e in merged if e.superseded_by is None]
     merged.sort(
         key=lambda e: (_IMPORTANCE_ORDER.get(e.importance, 2), e.real_time),
         reverse=True,
     )
     # reverse 后同级内部时间也是新→旧；但重要性序也反了，重新按重要性升序展示注入
     merged.sort(key=lambda e: _IMPORTANCE_ORDER.get(e.importance, 2))
-    return merged[:budget]
+    if query is not None:
+        from app.services.memory.relevance import score, needs_budget_fallback, supports_qualifiers
+        merged = [entry for entry in merged if supports_qualifiers(query, entry.content)]
+        ranked = [(score(query, entry.content), entry) for entry in merged]
+        ranked = [pair for pair in ranked if pair[0] > 0]
+        ranked.sort(key=lambda pair: pair[0], reverse=True)
+        if ranked and ranked[0][0] >= 0.3:
+            merged = [entry for _, entry in ranked]
+        elif not needs_budget_fallback(query):
+            merged = []
+    selected = []
+    for entry in merged:
+        if len(selected) >= budget:
+            break
+        # Count the rendered block, including IDs/source phrases/header. Never
+        # slice a fact: removing a trailing negation could reverse its meaning.
+        if len(format_memory_block([*selected, entry], display_name)) <= char_budget:
+            selected.append(entry)
+    return selected
 
 
 def retrieve_impressions(
@@ -185,6 +209,10 @@ def format_memory_block(entries: list[MemoryEntry], display_name: str = "她") -
     这些是**她确定知道的事实**（对话链路抽取并经接地校验后才落档案），
     所以措辞要给她「可以直说」的许可——否则她会连记得的事也含糊其辞；
     同时明确「不得在此之外加细节」，把发挥空间压在事实边界内。
+
+    每条记忆前面带 ``[ID:xxxxxxxx]`` 短码（entry_id 前 8 位十六进制），
+    供 #101 矛盾纠错时让 LLM 直接回传被纠正旧事实的 ID——比让它照抄原文
+    再用 dedup_key 模糊匹配可靠得多（实测改写法会导致匹配失败）。
     """
     if not entries:
         return ""
@@ -195,5 +223,6 @@ def format_memory_block(entries: list[MemoryEntry], display_name: str = "她") -
     ]
     for entry in entries:
         phrase = _SOURCE_PHRASES.get(entry.source, "you remember")
-        lines.append(f"- ({phrase}) {entry.content}")
+        short_id = entry.entry_id.hex[:8]
+        lines.append(f"- [ID:{short_id}] ({phrase}) {entry.content}")
     return "\n".join(lines)

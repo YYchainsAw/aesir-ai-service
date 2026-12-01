@@ -230,3 +230,12 @@ def test_model_spaces_must_match_contract(mutate):
     mutate(model)
     with pytest.raises(ValueError, match="spaces mismatch"):
         _validate_model_spaces(model)
+
+
+@pytest.mark.parametrize("invalid", [1.5, float("nan"), [1, 2]])
+def test_policy_adapter_rejects_noninteger_or_multiple_actions(invalid):
+    from rl.boss.policy_adapter import predict_action
+
+    model = SimpleNamespace(predict=lambda *args, **kwargs: (invalid, None))
+    with pytest.raises(ValueError):
+        predict_action(model, [1.0] * 26)

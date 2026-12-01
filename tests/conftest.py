@@ -7,6 +7,7 @@
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,14 @@ from fastapi.testclient import TestClient
 _ROOT = str(Path(__file__).resolve().parent.parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
+
+# Windows 下把临时基座指向短目录。pytest 默认基座 %TEMP%/pytest-of-<user>/...
+# 本身已 ~90 字符，叠加 v0.4 作用域信号目录（game/player/save/npc/run 三层 UUID）
+# 会突破 MAX_PATH(260)，使 open() 报 FileNotFoundError[Errno 2]——这不是时序竞争，
+# 是路径长度。Linux/macOS 无此限制，保持默认。
+if sys.platform == "win32":
+    os.makedirs(r"C:\aesir_pytmp", exist_ok=True)
+    tempfile.tempdir = r"C:\aesir_pytmp"
 
 from app.main import app  # noqa: E402
 
@@ -30,7 +39,13 @@ def _isolate_backends(monkeypatch: pytest.MonkeyPatch) -> None:
     # 旧协议回归显式进入开发兼容模式；scoped HTTP 测试自行关闭。
     monkeypatch.setenv("AESIR_SCOPE_LEGACY_ENABLED", "true")
     monkeypatch.setenv("AESIR_COMPANION_BACKEND", "mock")
+    monkeypatch.setenv("AESIR_DIALOGUE_DATA_ORIGIN", "unknown")
+    monkeypatch.setenv("AESIR_DIALOGUE_SIGNAL_TEXT_MODE", "full")
+    monkeypatch.setenv("AESIR_DIALOGUE_DATA_RUN_ID", "")
     monkeypatch.delenv("AESIR_PARSER_BACKEND", raising=False)
+    # 阶段 0e：生产默认 Redis 后端；测试环境强制内存后端（Redis 语义已被
+    # test_redis_scheduling / test_shadow_scheduling / test_redis_chaos 直接覆盖）。
+    monkeypatch.setenv("AESIR_COORDINATION_BACKEND", "memory")
 
 
 @pytest.fixture(scope="session")

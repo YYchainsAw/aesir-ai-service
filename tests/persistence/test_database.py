@@ -222,7 +222,9 @@ def test_import_dry_run_excludes_unowned_legacy_and_preserves_sources(database, 
     report = import_json(None, memory, relationship)
     assert report["mode"] == "dry-run"
     assert len(report["sources"]) == 2
-    assert report["excluded_unowned"] == ["aesir/companion.alice/memory.json"]
+    assert [Path(path).parts for path in report["excluded_unowned"]] == [
+        ("aesir", "companion.alice", "memory.json")
+    ]
     assert database.read_document("memory", scope) is None
     assert {p: p.read_bytes() for p in tmp_path.rglob("*.json")} == before
 
@@ -233,6 +235,19 @@ def test_import_apply_is_idempotent_and_keeps_original_epoch(database, tmp_path,
     assert first["imported"] == 2
     assert database.read_document("memory", scope) == payload
     assert database.state_version(scope) == 1
+    second = import_json(database, memory, relationship, apply=True)
+    assert (second["imported"], second["unchanged"]) == (0, 2)
+    assert database.state_version(scope) == 1
+
+
+def test_json_import_preserves_internal_attribution(database, tmp_path, scope):
+    from app.schemas.memory import TopicImpression
+    memory, relationship, document = source_files(tmp_path, scope)
+    document['impressions'] = [TopicImpression(topic='钓鱼').model_dump(mode='json')]
+    document['_memory_links'] = {'钓鱼':['r:source-request']}
+    memory.joinpath(*scope, 'memory.json').write_text(json.dumps(document), encoding='utf-8')
+    import_json(database, memory, relationship, apply=True)
+    assert database.read_document('memory', scope) == document
     second = import_json(database, memory, relationship, apply=True)
     assert (second["imported"], second["unchanged"]) == (0, 2)
     assert database.state_version(scope) == 1

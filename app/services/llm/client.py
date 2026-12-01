@@ -7,14 +7,16 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import httpx
 
 from app.scoped.hooks import scoped_upstream
 from app.scoped.requests import timeout_for_upstream, has_active_request
+from app.scoped.trace import record_trace, measure_stage
 
 
 class LLMClientError(RuntimeError):
@@ -49,6 +51,8 @@ class OpenAICompatibleSettings:
     model: str
     base_url: str
     timeout_seconds: float = 15.0
+    thinking_mode: Literal["enabled", "disabled"] | None = None
+    max_tokens: int | None = None
 
 
 class OpenAICompatibleLLMClient:
@@ -69,6 +73,15 @@ class OpenAICompatibleLLMClient:
         except (ImportError, ValueError) as error:
             raise LLMClientError("Unable to initialize the configured LLM HTTP client.") from error
 
+    def _generation_options(self) -> dict[str, Any]:
+        """Only send provider-specific options when explicitly configured."""
+        options: dict[str, Any] = {}
+        if self._settings.thinking_mode is not None:
+            options["thinking"] = {"type": self._settings.thinking_mode}
+        if self._settings.max_tokens is not None:
+            options["max_tokens"] = self._settings.max_tokens
+        return options
+
     @scoped_upstream
     def generate_json(
         self,
@@ -85,6 +98,7 @@ class OpenAICompatibleLLMClient:
             ],
             "temperature": temperature,
             "response_format": {"type": "json_object"},
+            **self._generation_options(),
         }
 
         timeout = ({"timeout": timeout_for_upstream(self._settings.timeout_seconds)}
@@ -112,6 +126,12 @@ class OpenAICompatibleLLMClient:
 
         if not isinstance(parsed, dict):
             raise LLMClientError("LLM response root must be a JSON object.")
+        usage = response_body.get('usage')
+        if isinstance(usage, dict):
+            measured = {key:value for key,value in usage.items() if key in (
+                'prompt_tokens','completion_tokens','total_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens')
+                and type(value) is int and value >= 0}
+            record_trace('llm_usage', **measured)
         return parsed
 
     def stream_completion(
@@ -135,17 +155,24 @@ class OpenAICompatibleLLMClient:
             "temperature": temperature,
             "response_format": {"type": "json_object"},
             "stream": True,
+            **self._generation_options(),
         }
 
+        started = time.monotonic()
         try:
-            with self._http_client.stream(
+            with measure_stage('llm_stream'), self._http_client.stream(
                 "POST",
                 f"{self._settings.base_url.rstrip('/')}/chat/completions",
                 headers={"Authorization": f"Bearer {self._settings.api_key}"},
                 json=payload,
             ) as response:
                 response.raise_for_status()
-                yield from self._iter_sse_content(response)
+                first = True
+                for content in self._iter_sse_content(response):
+                    if first:
+                        record_trace('llm_first_content',elapsed_ms=max(0,int((time.monotonic()-started)*1000)))
+                        first = False
+                    yield content
         except LLMClientError:
             raise
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:

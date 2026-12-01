@@ -4,6 +4,7 @@ from functools import wraps
 import json
 import os
 from pathlib import Path
+import time
 from threading import RLock
 from uuid import UUID, uuid4
 
@@ -57,14 +58,39 @@ def signal_directory(root: str | Path, game_id: str) -> Path:
 
 
 def signal_metadata() -> dict[str, str]:
+    from app.scoped.requests import current_request_id
     scope = current_scope()
     if scope is None:
         return {}
+    request_id = current_request_id()
     return {**scope.npc.as_dict(), "run_id": str(scope.run_id),
+            **({"request_id": request_id} if request_id is not None else {}),
             "session_id": str(scope.session_id), "memory_epoch": str(scope.memory_epoch),
             "service_instance_id": str(scope.service_instance_id),
             "run_binding_id": str(scope.run_binding_id),
             **({"encounter_id": str(scope.encounter_id)} if scope.encounter_id else {})}
+
+
+def append_jsonl(root: str | Path, filename: str, line: str) -> None:
+    """向 ``root/filename`` 追加一行 JSONL（``line`` 不应自带换行）。
+
+    Windows 下刚 ``mkdir(parents=True, exist_ok=True)`` 紧接着 ``open("a")``，
+    在 anyio 线程池高并发时偶发 ``FileNotFoundError``（目录刚建、杀软/索引尚未
+    对该线程可见）。仅对这一瞬时错误做有界重试；其余 ``OSError`` 原样上抛，
+    交给调用方既有的错误策略（scoped 请求下由调用方记为 STATE_UNAVAILABLE）。
+    """
+    directory = Path(root)
+    payload = line + "\n"
+    for attempt in range(3):
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            with (directory / filename).open("a", encoding="utf-8") as stream:
+                stream.write(payload)
+            return
+        except FileNotFoundError:
+            if attempt == 2:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def memory_path(scope: NpcScope, root: str | Path | None = None) -> Path:
@@ -80,7 +106,7 @@ def read_memory_document(scope: NpcScope, root: str | Path | None = None) -> tup
             data = {"memory_epoch": str(uuid4()), **MemorySnapshot().model_dump(mode="json")}
             write_document("memory", scope.key, data, scope_parts=scope.key)
         try:
-            return UUID(data["memory_epoch"]), MemorySnapshot.model_validate(data)
+            return UUID(data["memory_epoch"]), MemorySnapshot.from_document(data)
         except (ValueError, TypeError, KeyError) as error:
             raise unavailable() from error
     path = memory_path(scope, root)
@@ -95,7 +121,7 @@ def read_memory_document(scope: NpcScope, root: str | Path | None = None) -> tup
         epoch = UUID(data["memory_epoch"])
         if not {"short_term", "summaries", "archive", "impressions"}.issubset(data):
             raise unavailable()
-        snapshot = MemorySnapshot.model_validate(data)
+        snapshot = MemorySnapshot.from_document(data)
         return epoch, snapshot
     except ScopeError:
         raise
@@ -105,7 +131,7 @@ def read_memory_document(scope: NpcScope, root: str | Path | None = None) -> tup
 
 def write_memory_document(scope: NpcScope, epoch: UUID, snapshot: MemorySnapshot,
                           root: str | Path | None = None) -> None:
-    payload = {"memory_epoch": str(epoch), **snapshot.model_dump(mode="json")}
+    payload = {"memory_epoch": str(epoch), **snapshot.to_document()}
     from app.persistence.database import database_enabled, write_document
     if database_enabled():
         write_document("memory", scope.key, payload, scope_parts=scope.key)
@@ -206,3 +232,31 @@ def reset_memory(scope: NpcScope, expected_epoch: UUID) -> dict:
         invalidate_scope(scope)
         cleared = clear_scoped_sessions(scope)
         return {"memory_epoch": epoch, "epoch": epoch, "cleared_sessions": cleared}
+
+
+def forget_memory(scope: NpcScope, expected_epoch: UUID, entry_ids: list[UUID]) -> dict:
+    """Atomically remove selected entries and rotate the epoch as a stale-write barrier.
+
+    Known unrelated topics/turns survive. Legacy unattributed context is cleared
+    conservatively. Epoch rotation still invalidates every old in-flight writer.
+    """
+    from app.services.memory.store import invalidate_scope
+    from app.services.companion import session_memory
+    from app.services.memory.attribution import forget_plan, prune_snapshot
+    with scope_lock(scope):
+        epoch, snapshot = read_memory_document(scope)
+        if epoch != UUID(str(expected_epoch)):
+            raise ScopeError(409, 'MEMORY_EPOCH_STALE', 'Memory epoch does not match')
+        targets = set(entry_ids)
+        layers = ('archive', 'summaries', 'short_term')
+        known = {entry.entry_id for layer in layers for entry in getattr(snapshot, layer)}
+        if not targets <= known:
+            raise ScopeError(404, 'MEMORY_ENTRY_UNKNOWN', 'A selected entry does not exist in this NPC scope')
+        removed, requests = forget_plan(snapshot, targets, session_memory._store, scope)
+        prune_snapshot(snapshot, removed, requests)
+        epoch = uuid4()
+        write_memory_document(scope, epoch, snapshot)
+        invalidate_scope(scope)
+        cleared = session_memory._store.forget_scope(scope, removed, requests)
+        return {'memory_epoch': epoch, 'forgotten_entry_ids': [str(value) for value in entry_ids],
+                'cleared_sessions': cleared}

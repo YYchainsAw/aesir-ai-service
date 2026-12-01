@@ -13,6 +13,7 @@ include = ["app*", "rl*", "scripts*"]
 
 [tool.setuptools.package-data]
 "rl.boss" = ["deployment.json"]
+"app.api.v1" = ["*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
