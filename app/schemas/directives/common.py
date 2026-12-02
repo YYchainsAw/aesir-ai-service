@@ -38,7 +38,7 @@ DirectiveActionType: TypeAlias = Union[
 
 KNOWN_ACTION_TYPES: frozenset[str] = frozenset(
     {
-        "major_heal", "quick_heal", "shield", "burst", "retreat",
+        "major_heal", "quick_heal", "shield", "burst", "basic_attack", "retreat",
         "follow", "move_to", "wait", "retreat_move",
         "inspect", "interact", "pickup", "observe", "alert_player",
         "express", "self_talk",

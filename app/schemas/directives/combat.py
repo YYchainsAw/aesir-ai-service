@@ -9,11 +9,12 @@ from typing import Literal, TypeAlias
 
 # 战斗行为（v0.1 战术决策的动作类型）
 CombatActionTypes: TypeAlias = Literal[
-    "major_heal",   # 强效治疗
-    "quick_heal",   # 快速治疗
-    "shield",       # 护盾
-    "burst",        # 爆发输出
-    "retreat",      # 撤退自保
+    "major_heal",    # 强效治疗
+    "quick_heal",    # 快速治疗
+    "shield",        # 护盾
+    "burst",         # 爆发输出
+    "basic_attack",  # 基础攻击
+    "retreat",       # 撤退自保
 ]
 
-# payload 键：skill_id（能力 ID）、target_id（目标，须为快照中出现过的 ID）
+# payload 键：ability_id（能力 ID）、target_id（目标，须为快照中出现过的 ID）

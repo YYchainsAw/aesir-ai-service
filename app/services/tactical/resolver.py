@@ -27,6 +27,7 @@ _policy = get_policy()
 
 # 能力目录（FR-035）：ID 只在 tactical_policy.yaml 写一次，这里派生常量，
 # 不再在代码里另写一份字面量。UE 上传什么就用什么，Python 只做映射。
+ABIL_BASIC_ATTACK = _policy.abilities["basic_attack"].id
 ABIL_MAJOR_HEAL = _policy.abilities["major_heal"].id
 ABIL_QUICK_HEAL = _policy.abilities["quick_heal"].id
 ABIL_SHIELD = _policy.abilities["shield"].id
@@ -93,6 +94,7 @@ def resolve_intent(
         "burst_boss": _burst,
         "prepare_burst_on_stun": _burst,
         "focus_fire_boss": _burst,
+        "basic_attack_hostile": _basic_attack,
         "retreat_and_survive": _retreat,
         "follow_player": _follow,
     }
@@ -196,8 +198,30 @@ def _protect(intent: TacticalIntent, ctx: CombatContext, mp_low: bool) -> Tactic
 
 
 # ---------------------------------------------------------------------------
-# 爆发
+# 基础攻击 / 爆发
 # ---------------------------------------------------------------------------
+def _basic_attack(intent: TacticalIntent, ctx: CombatContext, _mp_low: bool) -> TacticalDecision:
+    if not is_ability_ready(ctx, ABIL_BASIC_ATTACK):
+        return _not_actionable(
+            intent.intent_id, ["BASIC_ATTACK_NOT_READY"], "基础攻击当前不可用。"
+        )
+    return TacticalDecision(
+        decision_id=str(uuid4()),
+        status="actionable",
+        intent_id=intent.intent_id,
+        action=_action(
+            ctx=ctx,
+            type_="cast_ability",
+            ability_id=ABIL_BASIC_ATTACK,
+            target_id=ctx.boss.id,
+            priority=_policy.priorities.follow,
+            expires=Expires(type="immediate"),
+        ),
+        reason_codes=["BASIC_ATTACK_READY"],
+        explanation="基础攻击就绪，立即攻击当前敌人。",
+    )
+
+
 def _burst(intent: TacticalIntent, ctx: CombatContext, mp_low: bool) -> TacticalDecision:
     if not is_ability_ready(ctx, ABIL_EXPLOSION):
         return _not_actionable(

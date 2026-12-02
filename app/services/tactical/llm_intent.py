@@ -36,7 +36,8 @@ _DEFAULT_SYSTEM_PROMPT = untrusted_input_notice() + "\n\n" + """你是一名游�
 请把中文自然语言指令解析为受限 JSON，只输出 JSON，不要任何解释、代码块或说明。
 
 intent_id 只能取以下白名单值（禁止发明），按域分两组：
-战斗域（7 个，v0.2 既有）：
+战斗域（8 个，包含明确基础攻击）：
+- basic_attack_hostile      普攻/普通攻击当前敌人（target_id="encounter.primary_hostile"）
 - support_heal_player     治疗/回血玩家（target_id="party.player"）
 - support_protect_player   给玩家护盾/保命（target_id="party.player"）
 - burst_boss               立即对 Boss 爆发输出（target_id="encounter.primary_hostile"）
