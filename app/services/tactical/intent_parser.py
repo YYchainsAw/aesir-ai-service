@@ -17,7 +17,7 @@ from app.schemas.tactical_intent import TacticalIntent
 
 _DEFAULT_WAKE_WORDS = ("艾莉", "艾琳", "alice", "eirin")
 
-_BURST_WORDS = ("爆裂", "大招", "爆发", "开大", "explosion", "burst")
+_BURST_WORDS = ("爆裂", "爆破", "大招", "爆发", "开大", "explosion", "burst")
 _STUN_WORDS = ("眩晕", "晕了", "出破绽", "破绽", "stun")
 
 
@@ -45,19 +45,6 @@ def _intent(
         },
         parse_confidence=confidence,
     )
-
-
-def is_unsupported_basic_attack(text: str, *, wake_words: Iterable[str]) -> bool:
-    """Recognize an addressed basic-attack command unsupported by agent directives.
-
-    Do not map it to focus_fire_boss: that intent currently spends explosion.
-    Questions and negations remain dialogue, and another persona is not addressed.
-    """
-    normalized = _normalize(text)
-    return (bool(normalized) and _has_any(normalized, *wake_words)
-            and _has_any(normalized, "普通攻击", "普攻", "奥术弹", "basicattack")
-            and not _has_any(normalized, "什么", "如何", "怎么", "能否", "能不能", "吗", "?",
-                            "不要", "别", "不许"))
 
 
 def parse_text_to_intent(
@@ -98,12 +85,19 @@ def parse_text_to_intent(
         return _intent("burst_boss", "encounter.primary_hostile",
                        conservation="aggressive")
 
+    # 5b. 明确基础攻击（不把疑问/否定或未指明能力的集火误判成普攻）。
+    if (
+        _has_any(t, "普攻", "普通攻击", "基础攻击", "奥术弹", "basicattack", "basic_attack")
+        and not _has_any(t, "什么", "如何", "怎么", "能否", "能不能", "吗", "?", "不要", "别", "不许")
+    ):
+        return _intent("basic_attack_hostile", "encounter.primary_hostile")
+
     # 6. 集火。
     if _has_any(t, "集火", "全力输出", "集中", "focus"):
         return _intent("focus_fire_boss", "encounter.primary_hostile")
 
     # 7. 跟随。
-    if _has_any(t, "跟随", "跟着", "跟上", "跟我", "follow"):
+    if _has_any(t, "跟随", "跟着", "跟上", "跟我", "跟紧", "follow"):
         return _intent("follow_player", "party.player")
 
     # --- 非战斗意图（T074：按域扩展白名单，交由主入口映射 agency 行为）---
