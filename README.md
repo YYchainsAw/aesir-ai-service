@@ -2,7 +2,7 @@
 
 AesirWarden 的 Python 配套服务。NPC 服务负责对话、记忆、关系、语音转写、行为建议和回执采集；Boss RL 在独立进程中训练和推理。UE 始终负责世界状态、技能合法性、实际执行和结果结算。
 
-2026-10-21已采纳正式目标：Boss冻结推理随游戏在本地运行，NPC通过远程HTTPS服务提供能力，补玩家/存档隔离、权威存储与缓存同步、ASR和模型版本发布。当前按单worker受控交付理解；SQL事务/Bearer授权、持久确认及事实/历史回执归档已有受控MySQL与恢复证据；ASR已有自部署与商业备选适配和本机真实样例验证。UE接入、目标服务器语音部署、正式数据/网络发布及完整离线队列仍待验。见[部署指南](docs/guides/_07_deployment_guide.md)与[自部署ASR](docs/guides/_11_asr_guide.md)，不表示现代码可直接公网开放。
+2026-10-21已采纳正式目标：Boss冻结推理随游戏在本地运行，NPC通过远程HTTPS服务提供能力，补玩家/存档隔离、权威存储与缓存同步、ASR和模型版本发布。当前按单worker受控交付理解；SQL事务/Bearer授权、持久确认及事实/历史回执归档已有受控MySQL与恢复证据；ASR已有自部署与商业备选适配和本机真实样例验证。2026-12-08当前服务基线为`4a5c28d`，线上`https://ai.yychainsaw.xyz/health`已返回该提交，UE文本/动作与RL随包已有12月实机证据；正式容量、备份回滚、目标环境语音和完整离线队列仍分别待验。见[年底服务对齐记录](docs/records/_15_year_end_service_alignment.md)、[部署指南](docs/guides/_07_deployment_guide.md)与[自部署ASR](docs/guides/_11_asr_guide.md)，不表示现代码已完成全部生产验收。
 
 ## 开发环境启动 NPC 服务
 

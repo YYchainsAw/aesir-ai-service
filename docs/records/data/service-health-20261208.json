@@ -1,0 +1,13 @@
+{
+  "fetched_at": "2026-12-08T10:21:15+08:00",
+  "method": "GET",
+  "url": "https://ai.yychainsaw.xyz/health",
+  "response": {
+    "status": "ok",
+    "service": "aesir-ai-service",
+    "protocol_version": "0.1",
+    "service_commit": "4a5c28d"
+  },
+  "expected_full_commit": "4a5c28d6d6b3f5f0cc2e0881418d7c5fe0946898",
+  "scope": "Only proves the public health endpoint was reachable and reported this commit at the sampled time. It does not prove capacity, backup/rollback, production MySQL recovery, ASR, or all UE flows."
+}
