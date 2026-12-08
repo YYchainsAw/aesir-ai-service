@@ -58,7 +58,7 @@ PR #133 同步更新规则/LLM 意图白名单、combat action 白名单及 payl
 | 接口/身份/存储 | [唯一契约](../protocols/_01_npc_contract.md)及导出 OpenAPI；scoped v0.4 同步、chat v0.5 异步，development 固定身份与 SQL/Bearer 分列，JSON/SQL 恢复能力不混写 |
 | 启动/停止/失败恢复 | [交接指南](../guides/_13_service_handoff_guide.md)：启动、health、Ctrl+C、同版本同配置重启、context→bind、SQL recovery 只读核对、代码回退边界 |
 | 正常/拒绝与重放 | 本记录九条样例、首版 JSON、当前 scoped 回归；不伪造 executed |
-| 固定版本离线包 | 【导出后填写】 |
+| 固定版本离线包 | 在干净提交运行 `python -m scripts.export_ue_handoff --output-dir data/runtime/handoff-20261208`；产物为 `ue-service-handoff.zip`，包含本记录、health 证据、契约、指南和 OpenAPI。实际导出提交、文件哈希与 ZIP SHA256 以当次 manifest 和命令输出为准，不在本文反写造成自指 |
 
 ## 尚未闭合与交付顺序
 
