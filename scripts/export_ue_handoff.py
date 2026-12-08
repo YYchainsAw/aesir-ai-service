@@ -13,6 +13,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
+    "docs/records/_15_year_end_service_alignment.md",
+    "docs/records/data/service-health-20261208.json",
     "docs/records/_08_project_functionality_assessment.md",
     "docs/records/data/project-assessment-20261118.json",
     "docs/records/data/memory-forget-live-20261118.json",
@@ -79,7 +81,8 @@ def export(destination: Path) -> Path:
     files["manifest.json"] = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     files["START-HERE.txt"] = (
         "Aesir UE service handoff\n\n"
-        "Read docs/guides/_13_service_handoff_guide.md first.\n"
+        "Read docs/records/_15_year_end_service_alignment.md for the current baseline and evidence.\n"
+        "Read docs/guides/_13_service_handoff_guide.md for setup, recovery and rollback.\n"
         "Request examples: docs/examples/ue-scoped.http\n"
         "Machine-readable contract: openapi.json\n"
         "Deployment preparation: deploy/README.md\n\n"

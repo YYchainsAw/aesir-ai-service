@@ -637,7 +637,7 @@ API版本按端点解释；人格包0.2、统一指令格式0.3与健康接口�
 响应字段为`protocol_version/request_id/companion_id/action/directive/reply_text/observability`：
 
 - **action只允许`none|directive`**。无动作或澄清都可用none及reply_text/原因码表达，没有reply或idle动作枚举。
-- directive是[DirectiveEnvelope](../../app/schemas/directives/common.py)：UUID directive_id、agent_id、domain、action_type、0～100的priority、expires、source、reason_codes、policy_revision、payload及可选presentation。domain是`combat/exploration/camp/conversation/idle`场景；行为类型为五类行为白名单的并集，不与domain枚举混为一层。
+- directive是[DirectiveEnvelope](../../app/schemas/directives/common.py)：UUID directive_id、agent_id、domain、action_type、0～100的priority、expires、source、reason_codes、policy_revision、payload及可选presentation。domain是`combat/exploration/camp/conversation/idle`场景；行为类型为各域行为白名单的并集，不与domain枚举混为一层。combat 当前为 `major_heal/quick_heal/shield/burst/basic_attack/retreat`；`basic_attack` 自 2026-12-02 `4a5c28d` 恢复，payload 使用 `ability_id` 与 `target_id`。
 - expires为`immediate/encounter_end/before_seconds`，后者含非负remaining_seconds。source为`player_command/autonomy/event/fallback`。普通非施法可不引用技能，需要技能时必须引用获准能力，数量尚未冻结；不在本轮文档中虚构新的技能数组字段。
 - observability含`source=rule|llm|rule_fallback`、原因码、策略/人格版本、使用快照、degraded、关系阶段/展示名和memory_layers。它们解释来源，不证明UE已执行。
 
@@ -882,6 +882,7 @@ agent/step与world/events顶层配置extra=forbid；v0.1对话及嵌套订单也
 | --- | --- |
 | `support_heal_player` | 治疗玩家 |
 | `support_protect_player` | 给玩家护盾/保命 |
+| `basic_attack_hostile` | 对当前敌人使用基础攻击（`4a5c28d` 起恢复） |
 | `burst_boss` | 对 Boss 使用爆发输出 |
 | `prepare_burst_on_stun` | Boss 眩晕时爆发 |
 | `focus_fire_boss` | 集火 Boss |
@@ -889,6 +890,8 @@ agent/step与world/events顶层配置extra=forbid；v0.1对话及嵌套订单也
 | `follow_player` | 跟随玩家 |
 
 `parse_confidence` 是辅助观察字段，不能独自允许危险动作；低置信度时应返回澄清或保守策略。
+
+2026-12-02 `4a5c28d` 的战斗指令增量：`basic_attack_hostile` 解析为 combat directive `basic_attack`，payload 为 `{"ability_id":"ability.alice.basic_attack","target_id":"encounter.primary_hostile"}`，就绪原因码 `BASIC_ATTACK_READY`；能力不可用时无 directive 并返回 `BASIC_ATTACK_NOT_READY`，缺 combat 上下文仍为 `COMBAT_CONTEXT_MISSING`。规则解析支持「普攻/普通攻击/基础攻击/奥术弹/basic attack」，疑问、否定和未唤醒当前角色的表达不进入该意图；burst 增加「爆破」、follow 增加「跟紧」别名。LLM 意图白名单同步包含 `basic_attack_hostile`。回归见 `tests/scoped/test_combat_basic_execution.py`，真实 UE 执行证据见 UE #20，不能由本协议或 HTTP 200 推定命中/伤害。
 
 ---
 

@@ -1,10 +1,10 @@
 # 年底 NPC 服务交接指南
 
-本页是 #116 的服务端首版交接入口。交付仅覆盖现有接口、支持的动作与可复现证据；UE 导航/BT/GAS/真实伤害由 UE 维护，目标服务器、真实 MySQL 进程恢复和正式发布仍分别在 #98/#123/#99，按当前安排暂缓。
+本页是 #116 的服务端交接入口，并已按 2026-12-08 的 `4a5c28d` 基线更新。交付仅覆盖现有接口、支持的动作与可复现证据；UE 导航/BT/GAS/真实伤害由 UE 维护。线上演示服务 `https://ai.yychainsaw.xyz` 已实测返回同一提交，UE #19/#20 的 12 月真包联调证据见[当前服务对齐记录](../records/_15_year_end_service_alignment.md)；#98/#123/#99 的语音、正式恢复、容量/备份等未闭合范围仍分别验收，不用一次 health 或真包联调代替。
 
 ## 固定版本与非敏感资产
 
-从 [#116](https://github.com/YYchainsAw/aesir-ai-service/issues/116) 的最新完成记录获取本次**完整交付 SHA**，以独立副本检出该 SHA。不要用浮动分支名或公网 health 的旧提交替代交付版本。离线包的 `manifest.json.service_commit` 记录导出 SHA，`tracked_worktree_modified` 必须为 false。
+当前 D1 服务行为基线为 **`4a5c28d6d6b3f5f0cc2e0881418d7c5fe0946898`**（PR #133，2026-12-02）；后续文档对齐提交只改材料、不改服务行为，确切导出 SHA 以当次[对齐记录](../records/_15_year_end_service_alignment.md)和离线包 manifest 为准。以独立副本检出记录中的**完整交付 SHA**，不要用浮动分支名或公网 health 的旧提交替代交付版本。离线包的 `manifest.json.service_commit` 记录导出 SHA，`tracked_worktree_modified` 必须为 false。
 
 随源码保留 `data/policy/`、`data/games/aesir/`、`data/personas/aesir/` 及依赖清单；配置示例为 `.env.example`，实际 `.env`、凭据、模型和状态不在源码包内。环境、Key 与已缓存 ASR 模型由接收方在私有位置配置，不能从聊天或日志复制凭据。
 
@@ -48,9 +48,9 @@ $env:AESIR_RECEIPTS_DIR='data/runtime/handoff/executions'
 
 ## 当前可交付的正常与拒绝样例
 
-逐请求输入、快照、输出、emotion/gesture/source 与重放断言见[本次验收](../records/_07_p0_closure_verification.md)及其 JSON；真实 chat、wait/follow/burst 均有正常样例，战斗 follow、burst 冷却/无目标与普通攻击有拒绝样例。
+11-18 首版逐请求输入、快照、输出、emotion/gesture/source 与重放断言见[P0 验收](../records/_07_p0_closure_verification.md)及其 JSON；**当前行为以[12-08 对齐记录](../records/_15_year_end_service_alignment.md)的九条样例为准**。真实 chat、wait/follow/burst 均有正常样例，战斗 follow、burst 冷却/无目标保留拒绝样例；PR #133 另补「跟紧」和「爆破」中文别名。
 
-普通攻击虽然存在能力资产，但不在 agent 战斗 directive 白名单。明确的普攻命令返回 `BASIC_ATTACK_NOT_SUPPORTED`、action=none、directive=null；不能替换为消耗爆裂魔法，也不能用闲聊声称已发动。新 action_type 或真实普攻支持须先对齐两仓协议与 UE 执行器。本次交接交付的是如实拒绝，**没有新增普攻能力**。
+普通攻击自 `4a5c28d` 起已恢复正式支持：明确普攻命令在 combat 快照下解析为 `basic_attack_hostile`，返回 `action=directive`、`action_type=basic_attack`，payload 为 `ability_id=ability.alice.basic_attack`、`target_id=encounter.primary_hostile`。能力处于 cooldown/unavailable/blocked 时返回 action=none 和 `BASIC_ATTACK_NOT_READY`；缺少 combat 上下文时为 `COMBAT_CONTEXT_MISSING`，均不能落入闲聊暗示执行。UE 是否接受、激活、命中或完成仍由真实回执和 UE 证据验收。
 
 已下发 directive 也不代表 UE 接受、激活、命中或完成。接收方核对原 request/directive/receipt 关联与 TTL，能力 ID 来自实际目录；不要为演示伪造 executed 回执。
 
@@ -69,6 +69,16 @@ $env:AESIR_COORDINATION_BACKEND='memory'
 
 代码回退在**独立副本**检出此前已验 SHA，验证依赖与配置后更换进程。先停止写入并取得完整恢复点，保留记忆、关系、账本、授权及版本边界。已有 SQL 写入后不能直接切回旧 JSON；schema/数据回退需独立迁移/恢复方案。这里没有自动回退命令，也没有运行任何目标部署操作。
 
+## D1 服务侧交付清单
+
+交给 UE/报告维护者的材料以[12-08 对齐记录](../records/_15_year_end_service_alignment.md)为索引：
+
+- 固定服务提交、工作区干净状态、核心回归范围与结果；线上 health 的 URL、采集时间和返回提交。
+- 非敏感配置：本页的 mock/LLM 环境变量、`.env.example`、默认端口 8011；真实 Key、`.env`、数据库凭据和私有数据不进入交接包。
+- 接口/身份/存储：scoped v0.4 同步与 chat v0.5 异步、development 固定身份与 SQL/Bearer 的差异、JSON 与 SQL 的恢复边界；字段以[唯一契约](../protocols/_01_npc_contract.md)和导出 OpenAPI 为准。
+- 启动/停止/失败恢复：本页启动命令、Ctrl+C 停止、同版本同配置重启、context→bind 重建、SQL recovery 只读核对与代码回退边界。
+- 当前正常/拒绝样例及同 ID 重放断言；UE 的 GAS 伤害、导航和回执证据引用 UE #19/#20/#18，不把服务响应写成 UE 已执行。
+
 ## 交接清单
 
-接收方按 manifest 固定源码；在自己的隔离环境核对启动、health、mock/真实 LLM 的 source、正常/拒绝及同 ID 重放。数据库恢复、Bearer 正式分权、HTTPS/容量和 UE 实际动作分项验收，沿用 #123/#99、UE #19/#20/#21/#30 的边界。阻断清单与角色分工见[Issue 核查](../records/_06_issue_audit_verification.md)，本次修复结果见[验收记录](../records/_07_p0_closure_verification.md)；旧缺陷记录保留历史含义，不当作当前未修复状态。
+接收方按 manifest 固定源码；在自己的隔离环境核对启动、health、mock/真实 LLM 的 source、正常/拒绝及同 ID 重放。数据库恢复、Bearer 正式分权、HTTPS/容量和 UE 实际动作分项验收，沿用 #123/#99、UE #19/#20/#21/#30 的边界。阻断清单与角色分工见[Issue 核查](../records/_06_issue_audit_verification.md)，首版修复结果见[验收记录](../records/_07_p0_closure_verification.md)，当前版本差异见[对齐记录](../records/_15_year_end_service_alignment.md)；旧缺陷记录保留历史含义，不当作当前未修复状态。
