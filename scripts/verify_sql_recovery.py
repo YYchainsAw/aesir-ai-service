@@ -1,8 +1,10 @@
 """Run a disposable MySQL 8.4 + Redis + HTTP recovery drill, never a configured instance.
 
-python -m scripts.verify_sql_recovery --mysqld PATH --redis-server PATH
+python -m scripts.verify_sql_recovery --mysqld PATH --redis-server PATH [--restore]
 Use local test binaries. All state lives under a new temporary directory. Only
 test-generated secrets are used. The JSON report contains no credentials or text.
+--restore additionally runs mysqldump and mysql from the supplied server's bin
+directory and boots a worker against a fresh database and an empty Redis index.
 """
 import argparse
 from contextlib import contextmanager
@@ -55,7 +57,7 @@ def ready(proc, probe):
 
 
 @contextmanager
-def databases(work, mysqld, redis_server):
+def databases(work, mysqld, redis_server, *, provision_clone=False):
     import pymysql
     import redis
 
@@ -67,6 +69,13 @@ def databases(work, mysqld, redis_server):
         "CREATE DATABASE alice_test CHARACTER SET utf8mb4;\n"
         f"CREATE USER 'probe'@'127.0.0.1' IDENTIFIED BY '{password}';\n"
         "GRANT ALL PRIVILEGES ON alice_test.* TO 'probe'@'127.0.0.1';\n", encoding="ascii")
+    if provision_clone:
+        with init.open("a", encoding="ascii") as statements:
+            statements.write("CREATE DATABASE alice_restored CHARACTER SET utf8mb4;\n"
+                             "GRANT ALL PRIVILEGES ON alice_restored.* TO 'probe'@'127.0.0.1';\n")
+        (work / "client.cnf").write_text(
+            f"[client]\nprotocol=tcp\nhost=127.0.0.1\nport={mysql_port}\nuser=probe\npassword={password}\n",
+            encoding="ascii")
     args = [str(mysqld), "--no-defaults", f"--basedir={mysqld.parent.parent}",
             f"--datadir={work / 'db'}", "--mysqlx=OFF", "--secure-file-priv=NULL",
             "--innodb-buffer-pool-size=64M", "--skip-log-bin"]
@@ -101,6 +110,24 @@ def databases(work, mysqld, redis_server):
             yield client.info("server")["redis_version"]
 
 
+def restore_to_empty(work, mysql_bin):
+    """Only use the credentials created in databases(), never client login profiles."""
+    suffix = ".exe" if os.name == "nt" else ""
+    flags = [f"--defaults-file={work / 'client.cnf'}", "--no-login-paths"]
+    dump = work / "backup.sql"
+    opts = dict(cwd=work, timeout=60, check=True, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    with dump.open("xb") as out:
+        subprocess.run([str(mysql_bin / ("mysqldump" + suffix)), *flags, "--single-transaction",
+                        "--no-tablespaces", "--set-gtid-purged=OFF", "--hex-blob", "alice_test"],
+                       stdout=out, **opts)
+    start = time.monotonic()
+    with dump.open("rb") as source:
+        subprocess.run([str(mysql_bin / ("mysql" + suffix)), *flags, "alice_restored"],
+                       stdin=source, stdout=subprocess.DEVNULL, **opts)
+    return dict(restore_sql_ms=round(1000 * (time.monotonic() - start)), backup_bytes=dump.stat().st_size)
+
+
 def http(address, path, token=None, body=None, *, status=200):
     conn = HTTPConnection("127.0.0.1", address, timeout=10)
     headers = {"Content-Type": "application/json"}
@@ -129,7 +156,7 @@ def service(**options):
         yield address
 
 
-def exercise(redis_version):
+def exercise(redis_version, *, restore=None):
     from app.persistence import auth
     from app.persistence.database import database_for_initialization, reset_database
     from app.persistence.journal import operations
@@ -146,6 +173,7 @@ def exercise(redis_version):
     unrelated = auth.issue_token("aesir", other)
     revoked = auth.issue_token("aesir", player)
     auth.revoke_token(auth.token_id(revoked))
+    expired = auth.issue_token("aesir", player, ttl_seconds=0.01)
     scope = dict(save_id=str(save), companion_id="companion.alice")
     run = str(uuid4())
     root = "/v1/scoped/"
@@ -167,6 +195,20 @@ def exercise(redis_version):
         query = urlencode({**bound, "operation": "chat"})
         return http(address, root + "requests/" + request_id + "?" + query, bearer, status=status)
 
+    def chat(address, bound, bearer):
+        body = dict(bound, protocol_version="0.5", request_id=request_id, text="Hello Alice",
+                    timing=dict(capture_age_ms=0, request_age_ms=0,
+                                max_snapshot_age_ms=30000, max_request_age_ms=30000))
+        http(address, submit, bearer, body, status=202)
+        for _ in range(100):
+            polled = check(address, bound, bearer)
+            if polled["state"] == "completed":
+                return body, polled["result"]
+            if polled["state"] not in ("running", "queued"):
+                raise RuntimeError(f"poll ended with {polled['state']}")
+            time.sleep(.05)
+        raise RuntimeError("async response timed out")
+
     def snapshot():
         with db.engine.connect() as conn:
             return conn.execute(select(operations.c.state, operations.c.confirmed_version)
@@ -179,26 +221,16 @@ def exercise(redis_version):
     with service() as addr:
         http(addr, context, status=401)
         http(addr, context, revoked, status=401)
+        http(addr, context, expired, status=401)
         http(addr, forbidden, token, status=403)
         bound = bind(addr, token)
         request_id = str(uuid4())
-        body = dict(bound, protocol_version="0.5", request_id=request_id, text="Hello Alice",
-                    timing=dict(capture_age_ms=0, request_age_ms=0,
-                                max_snapshot_age_ms=30000, max_request_age_ms=30000))
-        http(addr, submit, token, body, status=202)
-        for _ in range(100):
-            polled = check(addr, bound)
-            if polled["state"] == "completed":
-                break
-            if polled["state"] not in ("running", "queued"):
-                raise RuntimeError(f"poll ended with {polled['state']}")
-            time.sleep(.05)
-        else:
-            raise RuntimeError("async response timed out")
-        result = polled["result"]
+        body, result = chat(addr, bound, token)
+        assert result["scope"]["player_id"] == str(player)
         before = snapshot()
         assert before.state == "complete" and before.confirmed_version is not None
         assert http(addr, submit, token, body) == result
+        http(addr, submit, token, dict(body, text="Changed payload"), status=409)
         assert snapshot() == before
         sync = http(addr, state, token)
         item = dict(origin_run_id=run, origin_memory_epoch=bound["memory_epoch"], source="ue",
@@ -223,19 +255,48 @@ def exercise(redis_version):
         duplicate = http(addr, root + "sync/facts", token, batch)
         assert duplicate["acknowledgements"][0] == dict(ack["acknowledgements"][0], duplicate=True)
         assert http(addr, state, token) == after
+        auth.grant_save("aesir", player, save, active=False)
+        check(addr, new, status=403)
+        auth.grant_save("aesir", player, save)
+        assert check(addr, new)["result"] == result
+    recovery = {}
+    if restore:
+        recovery = restore()
+        start = time.monotonic()
+        mysql = os.environ["AESIR_SCOPE_DATABASE_URL"].rsplit("/", 1)[0]
+        redis = os.environ["AESIR_COORDINATION_REDIS_URL"].rsplit("/", 1)[0]
+        with service(AESIR_SCOPE_DATABASE_URL=mysql + "/alice_restored",
+                     AESIR_COORDINATION_REDIS_URL=redis + "/1?protocol=2") as addr:
+            check(addr, new, status=409)
+            restored = bind(addr, token)
+            assert check(addr, restored)["result"] == result
+            assert http(addr, state, token) == after
+            recovery.update(restore_boot_and_read_ms=round(1000 * (time.monotonic() - start)),
+                            restored_from_backup=True, restored_version=after["state_version"])
+            peer = bind(addr, unrelated)
+            check(addr, peer, unrelated, status=404)
+            # Same save, run, companion and request ID. Only the player differs.
+            _, other_result = chat(addr, peer, unrelated)
+            assert other_result["scope"]["player_id"] == str(other)
+            assert check(addr, restored)["result"] == result
+            assert http(addr, state, token) == after
+            assert snapshot() == before  # The original DB still has exactly one such ID.
+            recovery.update(same_id_distinct_players=True)
     version = db.engine.dialect.server_version_info
     reset_database()
     return {"mysql": ".".join(map(str, version)), "redis": redis_version, "chat": "mock",
-            "development_cross_save": 403, "bearer_missing_or_revoked": 401, "bearer_cross_save": 403,
+            "development_cross_save": 403, "bearer_missing_or_revoked": 401, "bearer_expired": 401,
+            "bearer_cross_save": 403, "save_grant_revoked": 403, "changed_payload": 409,
             "same_save_other_player": 404, "stale_binding": 409, "request_id": request_id,
             "restored_original_chat": True, "confirmed_version": before.confirmed_version,
-            "fact_replay_duplicate": True, "unchanged_state_version": after["state_version"]}
+            "fact_replay_duplicate": True, "unchanged_state_version": after["state_version"], **recovery}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysqld", type=Path, required=True)
     parser.add_argument("--redis-server", type=Path, required=True)
+    parser.add_argument("--restore", action="store_true", help="Restore the test dump to an empty database.")
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O to enable assertions")
@@ -250,8 +311,10 @@ def main():
         for name in ("DIALOGUE_SIGNALS_DIR", "REQUEST_TRACES_DIR", "MEMORY_ROOT",
                      "AGENT_STEPS_DIR", "EVENT_SIGNALS_DIR", "RECEIPTS_DIR", "RELATIONSHIP_ROOT"):
             os.environ["AESIR_" + name] = str(work / name)
-        with databases(work, args.mysqld.resolve(), args.redis_server.resolve()) as version:
-            print(json.dumps(exercise(version), indent=2))
+        mysqld = args.mysqld.resolve()
+        with databases(work, mysqld, args.redis_server.resolve(), provision_clone=args.restore) as version:
+            restore = (lambda: restore_to_empty(work, mysqld.parent)) if args.restore else None
+            print(json.dumps(exercise(version, restore=restore), indent=2))
 
 
 if __name__ == "__main__":
