@@ -107,24 +107,26 @@ def _build_system_prompt(
     lines.append(f"Speaking avoid: {' '.join(str(a) for a in speaking_style.get('avoid', []))}")
     lines.append("Response rules: " + " ".join(str(rule) for rule in rules))
 
-    # 能力目录注入（2026-09-22 实测复盘「水系魔法幻视」）：对话链路此前完全不
-    # 引用能力清单，被问「你会什么魔法」时只能现编且越编越自洽。真相源是
-    # tactical_policy 的 abilities（注册表投影会丢 display_name，故直接取
-    # policy）——单份配置，对话与战斗不会漂移。策略层故障时静默不注入，
-    # 对话不中断（FR-041 同纪律）。
-    try:
-        abilities = list(get_policy().abilities.values())
-        if abilities:
+    # The shared policy includes abilities that some game clients cannot execute.
+    # A character-specific catalog takes precedence even over stale dialogue history.
+    pack = profile.raw.get("abilities", {})
+    names = pack.get("dialogue_abilities")
+    if names is not None:
+        catalog = "、".join(names[key] for key in pack.get("ability_ids", ()) if key in names)
+    else:
+        try:
             catalog = "、".join(
-                f"{ability.display_name}（{ability.description}）" for ability in abilities
+                f"{ability.display_name}（{ability.description}）"
+                for ability in get_policy().abilities.values()
             )
-            lines.append(
-                f"Your complete and ONLY abilities: {catalog}. "
-                "You know no other spells; do not invent abilities you were not given. "
-                "If asked about magic outside this list, say plainly you cannot do it."
-            )
-    except Exception:  # pragma: no cover - 配置损坏时对话不陪葬
-        pass
+        except Exception:  # pragma: no cover - legacy profile without a tactical policy
+            catalog = ""
+    if catalog or names is not None:
+        lines.append(
+            f"Your complete and ONLY abilities: {catalog or 'none'}. "
+            "This list overrides history and examples. Please do not invent abilities you were not given. "
+            "If asked for an unavailable ability, decline in character and suggest a real alternative."
+        )
 
     # 事实诚实（实测 2026-09-21「烤鱼幻视」）：无论有没有会话历史都必须遵守——
     # 首轮没有历史时模型最容易把假设当既定事实编圆。六修（2026-09-22）把覆盖面

@@ -126,6 +126,15 @@ class PersonaPackValidator:
             conflicts.append(f"unknown abilities: {sorted(unknown_abilities)}")
         if unknown_behaviors:
             conflicts.append(f"unknown behaviors: {sorted(unknown_behaviors)}")
+        if "dialogue_abilities" in abilities:
+            catalog = abilities["dialogue_abilities"]
+            if (not isinstance(catalog, dict) or set(catalog) != ability_ids
+                    or not all(isinstance(v, str) and v.strip() for v in catalog.values())):
+                conflicts.append("dialogue_abilities must describe exactly the declared ability_ids")
+        if "unsupported_actions" in abilities:
+            terms = abilities["unsupported_actions"]
+            if not isinstance(terms, list) or not all(isinstance(v, str) and v.strip() for v in terms):
+                conflicts.append("unsupported_actions must be a list of non-empty strings")
 
         # 7. checksum 占位（S5 前仅检查非 null）
         checksum = manifest.get("checksum")

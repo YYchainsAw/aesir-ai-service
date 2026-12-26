@@ -178,6 +178,7 @@ class LLMCompanionDialogueService:
     ) -> None:
         self._client = client or create_llm_client()
         self._profile = profile or get_profile()
+        self._unsupported_actions = tuple(self._profile.raw.get("abilities", {}).get("unsupported_actions", ()))
         # 最近一次成功生成提取的主题/事实/自述主题/关系信号/显著性（实例按请求创建，见 dialogue_service）。
         self.last_topics: list[str] = []
         self.last_facts: list[str] = []
@@ -272,6 +273,7 @@ class LLMCompanionDialogueService:
 
             violations = style_guard.check_reply(
                 response_payload.reply_text,
+                unsupported_actions=self._unsupported_actions,
                 injected_memories=memories or None,
                 injected_impressions=impressions or None,
                 observation_evidence=self._observation_evidence(memories),
@@ -440,6 +442,7 @@ class LLMCompanionDialogueService:
         # 风格校验：流式路径不重试（delta 已发出），违规即失败，由上层兜底。
         violations = style_guard.check_reply(
             response_payload.reply_text,
+            unsupported_actions=self._unsupported_actions,
             injected_memories=memories or None,
             injected_impressions=impressions or None,
             observation_evidence=self._observation_evidence(memories),

@@ -64,6 +64,9 @@ def rule_source(h, monkeypatch, request):
 
 @pytest.mark.parametrize("companion_id,text", [
     ("companion.alice", "艾莉，跟着我"),
+    ("companion.alice", "艾莉，跟我走"),
+    ("companion.alice", "艾莉，跟我！"),
+    ("companion.alice", "艾莉，跟我一起过桥"),
     ("companion.alice", "EIRIN follow"),
     ("companion.bruno", "布鲁诺，跟着我"),
     ("companion.bruno", "BRUNO follow"),
@@ -85,6 +88,9 @@ def test_rule_command_uses_companion_wake_words(text_step_api, rule_source, comp
     ("companion.alice", "布鲁诺，跟着我"),
     ("companion.bruno", "跟着我"),
     ("companion.alice", "跟着我"),
+    ("companion.alice", "你好呀，艾莉！跟我挥挥手吧。"),
+    ("companion.alice", "艾莉，跟我聊聊吧。"),
+    ("companion.alice", "艾莉，能给我套护盾或者治疗吗？"),
     ("companion.bruno", "布鲁诺，今天天气不错"),
 ])
 def test_rule_text_without_matching_command_never_issues_action(

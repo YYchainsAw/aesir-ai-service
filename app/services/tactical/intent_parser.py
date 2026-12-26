@@ -12,6 +12,7 @@ resolver 结合战斗快照决定——这是 v0.2「指令理解与上下文战
 """
 
 from collections.abc import Iterable
+import re
 
 from app.schemas.tactical_intent import TacticalIntent
 
@@ -96,8 +97,10 @@ def parse_text_to_intent(
     if _has_any(t, "集火", "全力输出", "集中", "focus"):
         return _intent("focus_fire_boss", "encounter.primary_hostile")
 
-    # 7. 跟随。
-    if _has_any(t, "跟随", "跟着", "跟上", "跟我", "跟紧", "follow"):
+    # 7. “跟我挥挥手 / 跟我聊聊” are social requests. Only treat 跟我 as
+    # movement on its own or with an explicit movement verb.
+    move_with_me = re.search(r"(?<!别)(?<!不要)跟我(?:一起)?(?:走|来|去|过|前进|往|跑|出发|[吧啊！!,]+$|$)", t)
+    if move_with_me or _has_any(t, "跟随", "跟着", "跟上", "跟紧", "follow"):
         return _intent("follow_player", "party.player")
 
     # --- 非战斗意图（T074：按域扩展白名单，交由主入口映射 agency 行为）---
