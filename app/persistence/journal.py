@@ -173,7 +173,13 @@ class DurableIdempotencyStore:
 
     def execute(self, key, payload, operation, *, validate=None, timing=None,
                 request_id=None, conflict_code="REQUEST_ID_CONFLICT",
-                propagate_not_started=False, on_failure=None, allow_historical_replay=False):
+                propagate_not_started=False, on_failure=None, allow_historical_replay=False,
+                dispatch=None):
+        """Claim before scheduling. Only the SQL owner can dispatch work.
+
+        With dispatch, an in-flight retry returns "running" instead of waiting.
+        Completed retries return the original business response as usual.
+        """
         key = tuple(str(value) for value in key)
         if validate is not None:
             validate()
@@ -208,6 +214,8 @@ class DurableIdempotencyStore:
                     validate()
                 if budget is not None:
                     budget.check()
+                if dispatch is not None:
+                    return "running"
                 if time.monotonic() - started >= self.wait_timeout_seconds:
                     raise ScopeError(409, "REQUEST_IN_PROGRESS", "The durable owner is still processing.", request_id)
                 with self._condition:
@@ -230,23 +238,32 @@ class DurableIdempotencyStore:
             return deepcopy(row["result"])
 
         frame = _Frame(self, identity, key, request_id, fp, instance)
-        token = _active.set(frame)
-        try:
-            if budget is not None:
-                budget.check()
-            with use_budget(budget):
-                result = operation()
-            if not frame.staged:
-                self.stage(frame, result)
-            # Nested events return a staged result. The outer request commits it.
-            if not frame.committed and current_uow() is None:
-                raise _unknown(request_id)
-            if validate is not None:
-                validate()
-            if budget is not None:
-                budget.check()
-            return deepcopy(result)
-        except Exception as error:
+
+        def run():
+            token = _active.set(frame)
+            try:
+                # An admitted async task must enter run_submitted even when
+                # expired so its scheduler slot is always released in finally.
+                if budget is not None and dispatch is None:
+                    budget.check()
+                with use_budget(budget):
+                    result = operation()
+                if not frame.staged:
+                    self.stage(frame, result)
+                # Nested events return a staged result. The outer request commits it.
+                if not frame.committed and current_uow() is None:
+                    raise _unknown(request_id)
+                if validate is not None:
+                    validate()
+                if budget is not None:
+                    budget.check()
+                return deepcopy(result)
+            except Exception as error:
+                fail(error)
+            finally:
+                _active.reset(token)
+
+        def fail(error):
             if on_failure is not None:
                 try:
                     error = on_failure(error)
@@ -270,8 +287,13 @@ class DurableIdempotencyStore:
                 raise error
             self._set_terminal(frame, "unknown")
             raise _unknown(request_id) from error
-        finally:
-            _active.reset(token)
+
+        if dispatch is None:
+            return run()
+        try:
+            return dispatch(run)
+        except Exception as error:
+            fail(error)
 
     def clear(self):
         """Only discard volatile replay clocks; persistent identities survive."""

@@ -433,3 +433,87 @@ def test_historical_receipt_commit_failure_rolls_back_facts_and_keeps_unknown_id
     error(archive(api, request), 503, "REQUEST_OUTCOME_UNKNOWN")
     assert persistent.database.list_documents("receipt") == []
     assert api.recovery().json()["state_version"] == original_version
+
+def request_status(api, context, payload, operation="chat", **changes):
+    params = {key: context[key] for key in ("service_instance_id", "run_id", "run_binding_id", "memory_epoch")}
+    params.update(save_id=str(api.save_id), companion_id="companion.alice", operation=operation)
+    params.update(changes)
+    return api.client.get("/v1/scoped/requests/" + payload["request_id"], params=params)
+
+
+def test_sql_async_pool_failure_releases_claim_and_scheduler_slot(persistent, monkeypatch):
+    from app.scoped import async_pool
+
+    api = persistent.api
+    context = api.bind()
+    payload = dict(api.chat(context), protocol_version="0.5")
+    chat = "/v1/scoped/companion/chat"
+
+    def unavailable(task):
+        raise RuntimeError("pool unavailable")
+
+    monkeypatch.setattr(async_pool, "submit", unavailable)
+    error(api.client.post(chat, json=payload), 503, "REQUEST_QUEUE_FULL")
+    error(request_status(api, context, payload), 404, "REQUEST_UNKNOWN")
+    import contextvars
+    from app.scoped.requests import get_coordinator
+
+    scheduler = get_coordinator().scheduler
+    assert not scheduler.running and not scheduler.waiting and not scheduler.sessions
+    tasks = []
+    monkeypatch.setattr(async_pool, "submit", lambda task: tasks.append((contextvars.copy_context(), task)))
+    assert api.client.post(chat, json=payload).status_code == 202
+    assert len(tasks) == 1
+    assert len(scheduler.running) == len(scheduler.sessions) == 1
+    monkeypatch.setattr(async_pool, "submit", unavailable)
+    other = dict(payload, request_id=str(uuid4()))
+    error(api.client.post(chat, json=other), 503, "REQUEST_QUEUE_FULL")
+    assert not scheduler.waiting and len(scheduler.sessions) == 1
+    ctx, task = tasks.pop()
+    ctx.run(task)
+    assert request_status(api, context, payload).json()["state"] == "completed"
+
+
+def test_sql_async_claim_survives_restart_and_read_never_replays_actions(persistent, monkeypatch):
+    import contextvars
+    from app.scoped import async_pool
+
+    api = persistent.api
+    context = api.bind()
+    payload = dict(api.chat(context), protocol_version="0.5")
+    tasks = []
+
+    def capture(task):
+        ctx = contextvars.copy_context()
+        tasks.append(lambda: ctx.run(task))
+
+    monkeypatch.setattr(async_pool, "submit", capture)
+    chat = "/v1/scoped/companion/chat"
+    for _ in range(2):
+        assert api.client.post(chat, json=payload).status_code == 202
+    error(api.client.post(chat, json=dict(payload, text="different")), 409, "REQUEST_ID_CONFLICT")
+    assert len(tasks) == 1
+    tasks.pop()()
+    first = request_status(api, context, payload).json()
+    assert first["state"] == "completed" and first["result"]["reply_text"]
+    version = api.recovery().json()["state_version"]
+    reset_coordinator()
+    assert api.client.post(chat, json=payload).json() == first["result"]
+    assert not tasks
+    assert request_status(api, context, payload).json()["result"] == first["result"]
+    assert api.recovery().json()["state_version"] == version
+    error(request_status(api, context, payload, session_id=str(uuid4())), 409, "REQUEST_ID_CONFLICT")
+
+    origin = dict(api.agent(context), protocol_version="0.5")
+    assert api.client.post("/v1/scoped/agent/step", json=origin).status_code == 202
+    tasks.pop()()
+    assert request_status(api, context, origin, "agent-step").json()["result"]["directive"]
+    reset_runtime()
+    reset_coordinator()
+    restored = api.bind(context["run_id"])
+    error(request_status(api, context, payload), 409, "SERVER_INSTANCE_CHANGED")
+    assert request_status(api, restored, payload).json()["result"] == first["result"]
+    error(request_status(api, restored, origin, "agent-step"), 409, "REQUEST_ID_CONFLICT")
+    assert api.client.post("/v1/scoped/console/memory/reset", json=api.payload(restored)).status_code == 200
+    reset_coordinator()
+    error(request_status(api, api.context(), payload), 409, "REQUEST_ID_CONFLICT")

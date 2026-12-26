@@ -162,34 +162,47 @@ def _execute_async(request, principal, operation, action, scope, *,
     reserve_request_quota(principal, scope.npc.game_id)
 
     key = (*scope.key, operation, str(request.request_id))
-    store = get_durable_request_store() if database_enabled() else get_request_store()
-
-    # 容量准入（coordinator 占位入队）：失败抛 NotStartedError -> 503，不登记幂等。
+    coordinator = get_coordinator()
     serial = operation == "chat" or request.text is not None
-    queued_state = get_coordinator().submit(
-        scope, operation, request.request_id, serial=serial, budget=budget, validate=validate,
-    )
 
-    # 幂等账本登记（不等待）：同 request_id 网络重试不重复投递。
-    idem_state, replay = store.begin(key, request, timing=budget, request_id=request.request_id)
-    if idem_state == "complete":
-        # 已完成：直接回放（UE 重试 POST 拿到 200 + 原结果）。
-        return replay
+    def admit(**options):
+        return coordinator.submit(
+            scope, operation, request.request_id, serial=serial, budget=budget, validate=validate, **options,
+        )
 
-    def background_task():
-        try:
-            result = get_coordinator().run_submitted(
-                scope, operation, request.request_id, business,
-            )
-            store.settle(key, result)
-        except Exception as error:  # noqa: BLE001 - 终态已折进 coordinator/journal
-            store.settle_failure(key, error)
+    def run():
+        return coordinator.run_submitted(scope, operation, request.request_id, business)
 
-    # 仅首次登记（accepted）才投递后台。running（同 request_id 网络重试）
-    # 时原请求在途，绝不能再投一个闭包——否则两个 worker 会先后占槽把同一
-    # 业务 action 跑两遍。重复 POST 直接回 202 当前状态，UE 轮询拿终态。
-    if idem_state == "accepted":
-        async_pool.submit(background_task)
+    if database_enabled():
+        # Claim the durable ID before reserving a worker. Neither retries nor
+        # payload conflicts may leave an unowned slot in the local scheduler.
+        def dispatch(task):
+            async_pool.get_pool()
+            return admit(enqueue=lambda: async_pool.submit(task))
+
+        queued_state = get_durable_request_store().execute(
+            key, request, run, dispatch=dispatch, timing=budget, validate=validate,
+            request_id=request.request_id, propagate_not_started=True,
+            on_failure=lambda error: coordinator.failure_after_operation(
+                scope, operation, request.request_id, error),
+        )
+        if isinstance(queued_state, dict):
+            return queued_state  # completed replay, same envelope as synchronous POST
+    else:
+        store = get_request_store()
+        queued_state = admit()
+        idem_state, replay = store.begin(key, request, timing=budget, request_id=request.request_id)
+        if idem_state == "complete":
+            return replay
+
+        def background_task():
+            try:
+                store.settle(key, run())
+            except Exception as error:
+                store.settle_failure(key, error)
+
+        if idem_state == "accepted":
+            async_pool.submit(background_task)
 
     # 202 受理信封：不含业务结果；state 只能是 queued/running。
     # _base 读 current_budget() 取 valid_for_ms——提交线程内需先包进 contextvar
@@ -607,7 +620,26 @@ async def request_status(target_request_id: UUID, operation: Literal["chat", "ag
                          scope: RequestScope = Depends(read_loop_scope),
                          principal: Principal = Depends(require_permission("npc:use"))):
     with use_principal(principal), use_scope(scope), commit_guard(scope):
-        return {**_base(scope), **get_coordinator().status(scope, operation, target_request_id)}
+        record = get_coordinator().status(scope, operation, target_request_id)
+        result = record.get("result")
+        if result is not None:
+            # A journal lookup after restart has no in-memory RequestScope.
+            # Only a historical chat may be read after restoring the same run.
+            # Never attach an old action to a replacement binding or epoch.
+            old_instance = result.get("service_instance_id") != str(scope.service_instance_id)
+            expected = {
+                "scope": scope.npc.as_dict(), "request_id": str(target_request_id),
+                "run_id": str(scope.run_id), "session_id": str(scope.session_id),
+                "memory_epoch": str(scope.memory_epoch),
+                "encounter_id": str(scope.encounter_id) if scope.encounter_id else None,
+            }
+            if not old_instance or operation != "chat":
+                expected["run_binding_id"] = str(scope.run_binding_id)
+                expected["service_instance_id"] = str(scope.service_instance_id)
+            if any(result.get(key) != value for key, value in expected.items()):
+                raise ScopeError(409, "REQUEST_ID_CONFLICT",
+                                 "The recorded response belongs to another request context.", target_request_id)
+        return {**_base(scope), **record}
 
 
 @router.get("/directives/{directive_id}", response_model=ScopedDirectiveStateResponse)
