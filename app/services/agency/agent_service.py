@@ -416,6 +416,13 @@ def _command_step(request: AgentStepRequest) -> AgentStepResponse:
     )
     ctx = request.world_context
 
+    # In exploration an ability question needs an in-character answer. Preserve
+    # the normal rejection path for actual commands without a combat snapshot.
+    if (intent and ctx.combat is None
+            and intent.intent_id in {"support_heal_player", "support_protect_player", "burst_boss"}
+            and any(word in request.text for word in ("你会", "能不能", "能否", "什么", "怎么", "吗", "？", "?"))):
+        return _chitchat_dialogue_step(request)
+
     if intent is None:
         # FIX-11（2026-10-19 联调实测）：文本未命中 11 个指令意图时，不再硬拒
         # 「我没听清」——UE 把所有玩家输入（含闲聊）都走 agent/step，硬拒会让
