@@ -4,7 +4,10 @@ Run from the AI repository with the Boss inference dependencies installed:
 python -m scripts.rl.boss.verify_fast_policy BOSS_POLICY_DIR --exe-sha256 EXE_PIN
     --manifest-sha256 MANIFEST_PIN [--episode UE_EPISODE.json ...] [--report report.json]
 
-Use the independently reviewed WindowsFast pins from AesirWarden.Build.cs.
+For the frozen release replace BOTH hashes with --ue-project UE_ROOT to
+verify the complete folder against windows_fast.lock.json and Build.cs first.
+Pass UE_ROOT/ThirdParty/BossPolicy/WindowsFast before staging, then repeat
+with Windows/AesirWarden/Binaries/Win64/BossPolicy from the final build.
 No training or external network service is involved.
 """
 from __future__ import annotations
@@ -17,6 +20,7 @@ from http.client import HTTPConnection
 import json
 import math
 from pathlib import Path
+import re
 import socket
 import subprocess
 import time
@@ -28,6 +32,39 @@ from rl.boss.inference import BossPolicyRuntime, UNREAL_ACTION_NAMES
 from rl.boss.inference_app import PROTOCOL_VERSION
 from rl.boss.release import DEFAULT_STYLE, POLICY_STYLES, default_model_path
 from scripts.rl.boss.release_entry import file_sha256
+
+
+def inventory_digest(bundle: Path, count: int) -> str:
+    """Cover the onedir dependencies and license files as well as the embedded actors."""
+    files = {}
+    for path in bundle.rglob("*"):
+        if path.is_symlink() or not path.resolve().is_relative_to(bundle):
+            raise ValueError(f"linked release entry: {path.name}")
+        if path.is_file():
+            files[path.relative_to(bundle).as_posix()] = path
+            if len(files) > count:
+                raise ValueError("unexpected extra files in WindowsFast bundle")
+    if len(files) != count:
+        raise ValueError(f"incomplete WindowsFast bundle: expected {count}, found {len(files)} files")
+    hashes = {key: file_sha256(path) for key, path in files.items()}
+    return sha256(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def check_candidate(bundle: Path, project: Path, lock: dict) -> None:
+    """Fail before running any helper if the selected revision has drifted."""
+    build = (project / "Source/AesirWarden/AesirWarden.Build.cs").read_text(encoding="utf-8-sig")
+    for name, key in (("EXE", "exe_sha256"), ("MANIFEST", "manifest_sha256")):
+        pattern = rf'^\s*PrivateDefinitions\.Add\("AESIR_BOSS_FAST_{name}=\\"([a-f0-9]+)\\""\);'
+        if re.findall(pattern, build, re.MULTILINE) != [lock[key]]:
+            raise ValueError(f"unexpected Build.cs WindowsFast {name} pin")
+    if inventory_digest(bundle, lock["file_count"]) != lock["inventory_sha256"]:
+        raise ValueError("WindowsFast file inventory mismatch")
+    manifest = json.loads((bundle / "release-manifest.json").read_text(encoding="utf-8"))
+    for key in ("source_commit", "source_manifest_sha256", "actor_runtime"):
+        if manifest.get(key) != lock[key]:
+            raise ValueError(f"unexpected actor provenance: {key}")
+    if file_sha256(project / "Scripts/Boss/fast_policy.py") != manifest["runtime_source_sha256"]:
+        raise ValueError("UE actor runtime source mismatch")
 
 
 def mask_probes():
@@ -212,12 +249,26 @@ def verify(bundle: Path, exe_pin: str, manifest_pin: str, episodes: list[Path]):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
-    parser.add_argument("--exe-sha256", required=True)
-    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--exe-sha256")
+    parser.add_argument("--manifest-sha256")
+    parser.add_argument("--ue-project", type=Path, help="Validate the frozen release using the UE project root")
     parser.add_argument("--episode", action="append", default=[], type=Path)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    report = verify(args.bundle.resolve(), args.exe_sha256, args.manifest_sha256, args.episode)
+    bundle = args.bundle.resolve(strict=True)
+    if args.ue_project:
+        if args.exe_sha256 or args.manifest_sha256:
+            parser.error("the frozen release does not allow pin overrides")
+        lock = json.loads(Path(__file__).with_name("windows_fast.lock.json").read_text(encoding="utf-8"))
+        check_candidate(bundle, args.ue_project, lock)
+        report = verify(bundle, lock["exe_sha256"], lock["manifest_sha256"], args.episode)
+        report["candidate"] = {k: lock[k] for k in (
+            "candidate", "inventory_sha256", "file_count", "actor_runtime", "source_manifest_sha256",
+        )}
+    else:
+        if not (args.exe_sha256 and args.manifest_sha256):
+            parser.error("provide --ue-project or both --exe-sha256 and --manifest-sha256")
+        report = verify(bundle, args.exe_sha256, args.manifest_sha256, args.episode)
     text = json.dumps(report, indent=2)
     if args.report:
         args.report.write_text(text + "\n", encoding="utf-8")

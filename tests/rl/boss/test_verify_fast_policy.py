@@ -1,13 +1,66 @@
 """Offline checks for the WindowsFast contract verifier. No model files required."""
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 from rl.boss.contract import ACTION_COUNT, FEATURE_NAMES, SCHEMA_VERSION, make_action_mask
 from scripts.rl.boss.verify_fast_policy import (
-    PROTOCOL_VERSION, check_response, episode_probes, mask_probes, verify,
+    PROTOCOL_VERSION, check_candidate, check_response, episode_probes, file_sha256,
+    inventory_digest, main, mask_probes, verify,
 )
+
+
+def test_frozen_candidate_rejects_stale_or_modified_dependencies(tmp_path):
+    deps = tmp_path / "_internal"
+    deps.mkdir()
+    library = deps / "python311.dll"
+    library.write_bytes(b"reviewed")
+    expected = inventory_digest(tmp_path, 1)
+    library.write_bytes(b"modified")
+    assert inventory_digest(tmp_path, 1) != expected
+    library.write_bytes(b"reviewed")
+    library.rename(deps / "renamed.dll")
+    assert inventory_digest(tmp_path, 1) != expected
+    with pytest.raises(ValueError, match="extra"):
+        inventory_digest(tmp_path, 0)
+    with pytest.raises(ValueError, match="incomplete"):
+        inventory_digest(tmp_path, 2)
+
+
+def test_release_requires_current_ue_build_pins_and_actor_source(tmp_path):
+    actor = tmp_path / "Scripts/Boss/fast_policy.py"
+    actor.parent.mkdir(parents=True)
+    actor.write_bytes(b"actor")
+    build = tmp_path / "Source/AesirWarden/AesirWarden.Build.cs"
+    build.parent.mkdir(parents=True)
+    build.write_text(
+        r'PrivateDefinitions.Add("AESIR_BOSS_FAST_EXE=\"abcd\"");' "\n"
+        r'PrivateDefinitions.Add("AESIR_BOSS_FAST_MANIFEST=\"1234\"");', encoding="utf-8")
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    provenance = dict(source_commit="commit", actor_runtime="actor", source_manifest_sha256="hash")
+    (bundle / "release-manifest.json").write_text(
+        json.dumps(dict(provenance, runtime_source_sha256=file_sha256(actor))), encoding="utf-8")
+    lock = dict(provenance, exe_sha256="abcd", manifest_sha256="1234", file_count=1,
+                inventory_sha256=inventory_digest(bundle, 1))
+    check_candidate(bundle, tmp_path, lock)
+    for field, error in (("exe_sha256", "EXE"), ("manifest_sha256", "MANIFEST"),
+                         ("source_commit", "provenance"), ("inventory_sha256", "inventory")):
+        with pytest.raises(ValueError, match=error):
+            check_candidate(bundle, tmp_path, {**lock, field: "invalid"})
+    actor.write_bytes(b"unreviewed")
+    with pytest.raises(ValueError, match="source mismatch"):
+        check_candidate(bundle, tmp_path, lock)
+
+
+def test_release_forbids_pin_overrides(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["verify", str(tmp_path), "--ue-project", str(tmp_path),
+                                     "--exe-sha256", "a" * 64])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
 
 
 def test_masks_cover_reserved_bit_and_every_lock_state():
