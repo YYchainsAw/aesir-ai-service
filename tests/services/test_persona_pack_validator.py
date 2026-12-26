@@ -103,6 +103,13 @@ def test_unknown_ability_reported(capability: Capability, tmp_path: Path) -> Non
         validator.validate(tmp_path / "companion.alice", raw)
 
 
+@pytest.mark.parametrize("catalog", [{}, {"ability.alice.shield": "护盾"}, {"ability.alice.basic_attack": " "}])
+def test_dialogue_abilities_match_the_executable_subset(capability: Capability, tmp_path: Path, catalog) -> None:
+    raw = _minimal_raw({"abilities": {"ability_ids": ["ability.alice.basic_attack"], "dialogue_abilities": catalog}})
+    with pytest.raises(PersonaPackValidationError, match="dialogue_abilities"):
+        PersonaPackValidator(capability).validate(tmp_path / "companion.alice", raw)
+
+
 def test_multiple_conflicts_in_one_message(capability: Capability, tmp_path: Path) -> None:
     validator = PersonaPackValidator(capability)
     raw = _minimal_raw(

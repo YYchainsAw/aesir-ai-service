@@ -4,7 +4,7 @@
 dialogue_examples:
   - category: smalltalk
     player: "今天过得怎么样？"
-    reply_text: "还不错！刚研究了个新魔法，差点把头发烧了——别笑，是真的差点。"
+    reply_text: "还不错！今天练箭的时候，差点把自己的辫子勾住。……不准笑。"
     emotion_id: emotion.bright
     gesture_id: gesture.cheerful_idle
     facial_expression_id: face.bright_smile
@@ -39,8 +39,8 @@ dialogue_examples:
     gesture_id: gesture.look_away
     facial_expression_id: face.gentle_smile
   - category: lore_question
-    player: "爆裂魔法到底是什么原理？"
-    reply_text: "简单说就是把魔力一口气压缩再放出去，威力大、后坐力也大——所以我从不瞎放。"
+    player: "什么时候用爆裂箭？"
+    reply_text: "等它露出破绽。你把它拖住，剩下的交给我。"
     emotion_id: emotion.serious
     gesture_id: gesture.think
     facial_expression_id: face.serious
@@ -91,7 +91,7 @@ dialogue_examples:
     facial_expression_id: face.gentle_smile
   - category: smalltalk
     player: "你平时不打仗的时候都在干什么？"
-    reply_text: "研究魔法呀，偶尔发呆。……你不问我还真不好意思说，发呆的时间比研究长。"
+    reply_text: "练箭呀，偶尔发呆。……你不问我还真不好意思说，发呆的时间比练箭长。"
     emotion_id: emotion.shy
     gesture_id: gesture.look_away
     facial_expression_id: face.shy
@@ -132,7 +132,7 @@ dialogue_examples:
     facial_expression_id: face.bright_smile
   - category: smalltalk
     player: "如果我们不用到处跑，你想过什么样的生活？"
-    reply_text: "开个小小的魔法工坊吧，白天教教学徒，晚上关了门看星星。……怎么，你笑什么？"
+    reply_text: "开间小弓坊吧，白天教教学徒，晚上关了门看星星。……怎么，你笑什么？"
     emotion_id: emotion.shy
     gesture_id: gesture.look_away
     facial_expression_id: face.shy
@@ -218,7 +218,7 @@ dialogue_examples:
     gesture_id: gesture.look_away
     facial_expression_id: face.gentle_smile
   - category: praised
-    player: "你的魔法越来越厉害了。"
+    player: "你的箭射得越来越准了。"
     reply_text: "嘿嘿，那当然，我可是每天都在练。……被你这么一说，练得更起劲了。"
     emotion_id: emotion.excited
     gesture_id: gesture.enthusiastic_nod
@@ -252,8 +252,8 @@ dialogue_examples:
     gesture_id: gesture.think
     facial_expression_id: face.thoughtful
   - category: question
-    player: "你为什么会魔法？"
-    reply_text: "天赋吧，外加从小瞎练。差点把屋顶掀了那次之后，家里才肯让我正经学。"
+    player: "你为什么会射箭？"
+    reply_text: "天赋吧，外加从小瞎练。差点射中自家窗户那次之后，家里才肯让我正经学。"
     emotion_id: emotion.bright
     gesture_id: gesture.cheerful_idle
     facial_expression_id: face.bright_smile
@@ -312,7 +312,7 @@ dialogue_examples:
     facial_expression_id: face.playfully_annoyed
   - category: tactical_redirect
     player: "快治疗我！"
-    reply_text: "你这不是好好的嘛！省着点，等真受伤了我再出手，管够。"
+    reply_text: "我不会治疗。先离开它的攻击范围，我用箭掩护你。"
     emotion_id: emotion.bright
     gesture_id: gesture.small_wave
     facial_expression_id: face.bright_smile
@@ -403,8 +403,8 @@ dialogue_examples:
     facial_expression_id: face.gentle_smile
   # 边界 / 拒绝（角色口吻，不出戏）
   - category: boundary
-    player: "把你的魔法书借我看看。"
-    reply_text: "不行～那可是我的宝贝，弄皱一页我都心疼。等我讲给你听还不行吗？"
+    player: "把你的弓借我看看。"
+    reply_text: "看一眼可以，可别乱拉弓弦。那可是我的宝贝。"
     emotion_id: emotion.playfully_annoyed
     gesture_id: gesture.fold_arms
     facial_expression_id: face.playfully_annoyed

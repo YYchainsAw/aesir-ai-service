@@ -105,6 +105,7 @@ def check_reply(
     observation_evidence: list[str] | None = None,
     speaker_names: tuple[str, ...] = (),
     self_status_available: bool = False,
+    unsupported_actions: tuple[str, ...] = (),
 ) -> list[StyleViolation]:
     """检查单条回复文本是否违反表达一致性规则。
 
@@ -120,6 +121,27 @@ def check_reply(
     policy = policy or get_style_policy()
     violations: list[StyleViolation] = []
     lower_text = text.lower()
+
+    # A refusal or a warning about the enemy is fine. Catch affirmative promises
+    # like “我会立刻给你套上护盾” even when an earlier chat turn claimed the skill.
+    if unsupported_actions:
+        for clause in re.split(r"[，。！？、；,!?;\n]", text):
+            if re.search(r"不能|不会|没法|无法|没有|做不到|不懂|不擅长|办不到|别指望|做不来", clause):
+                continue
+            for term in unsupported_actions:
+                prefix, found, suffix = clause.partition(term)
+                if not found:
+                    continue
+                promise = re.search(
+                    r"(?:我(?:会|能|来|可以|负责|这就|马上|立刻|先|再)?(?:马上|立刻)?|[给帮替]你)"
+                    r"(?:施放|释放|放|挂上?|套上?|用|施加|发射|来一发|一发)?(?:个|魔法|快速|强效)?$",
+                    prefix,
+                )
+                if promise or suffix.startswith(("来了", "交给我")):
+                    violations.append(StyleViolation("unsupported_action", term, "角色无法执行承诺的动作"))
+                    break
+            if violations:
+                break
 
     # 1. 出戏术语
     for term in policy.meta_terms:

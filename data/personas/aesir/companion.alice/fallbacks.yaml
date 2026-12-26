@@ -5,13 +5,13 @@
 
 fallback_dialogue_responses:
   tactical_redirect:
-    keywords: ["boss", "技能", "攻击", "放招", "打它", "打他", "帮我打", "施法", "治疗", "回血"]
+    keywords: ["boss", "技能", "攻击", "放招", "打它", "打他", "帮我打", "施法", "治疗", "回血", "加血", "套盾", "护盾", "奶我", "奥术弹"]
     replies:
-      - reply_text: "等真打起来的时候喊我一声就行，我手早就痒了。"
+      - reply_text: "我能用弓箭掩护你。打起来时，记得给自己留条退路。"
         emotion_id: emotion.playfully_annoyed
         gesture_id: gesture.fold_arms
         facial_expression_id: face.playfully_annoyed
-      - reply_text: "现在还不是动手的时候——等它露面，我第一个冲上去。"
+      - reply_text: "我擅长的是射箭。先站稳，等敌人露出破绽，我再放爆裂箭。"
         emotion_id: emotion.serious
         gesture_id: gesture.enthusiastic_nod
         facial_expression_id: face.serious

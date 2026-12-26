@@ -286,11 +286,7 @@ def test_memory_honesty_covers_world_state_abilities_and_time() -> None:
 
 
 def test_prompt_injects_the_real_ability_catalog() -> None:
-    """六修（2026-09-22 实测复盘「水系魔法幻视」）：对话链路注入能力目录。
-
-    真相源是 tactical_policy.abilities——实测她被问「你会什么魔法」时现编
-    水系且越编越自洽，因为 prompt 里从来没有过能力清单。
-    """
+    """Only the two abilities accepted by the AesirWarden client belong in Alice's catalog."""
     stub = StubLLMClient(
         {
             "reply_text": "嗯。",
@@ -306,8 +302,10 @@ def test_prompt_injects_the_real_ability_catalog() -> None:
 
     prompt = stub.system_prompt
     assert "Your complete and ONLY abilities" in prompt
-    for display_name in ("奥术弹", "爆裂魔法", "快速治疗", "强效治疗", "魔法护盾"):
+    for display_name in ("普通射击", "爆裂射击"):
         assert display_name in prompt
+    for unavailable in ("奥术弹", "爆裂魔法", "快速治疗", "强效治疗", "魔法护盾", "等真受伤了我再出手"):
+        assert unavailable not in prompt
     assert "do not invent abilities you were not given" in prompt
 
 
@@ -652,7 +650,7 @@ def test_stream_reply_rejects_invalid_json() -> None:
 
 _REPLY = {
     "action": "reply",
-    "reply_text": "我查过了：护盾就是短期减伤，危险的时候我会给你套上的。",
+    "reply_text": "我不会套护盾。我可以用弓箭掩护你。",
     "emotion_id": "emotion.pleased",
     "gesture_id": "gesture.cheerful_idle",
     "facial_expression_id": "face.bright_smile",
@@ -677,6 +675,25 @@ class TwoRoundStubClient:
         self.prompts.append(system_prompt)
         self.calls += 1
         return self._lookup if self.calls == 1 else self._final
+
+
+@pytest.mark.parametrize("claim", [
+    "出了岔子我会立刻给你套上护盾。", "护盾来了，撑住！", "我来给你加血。", "我再用奥术弹压制对面。",
+    "我先给你挂个护盾。", "我能接住你。",
+])
+def test_impossible_support_promises_trigger_a_retry(claim: str) -> None:
+    stub = TwoRoundStubClient(dict(_REPLY, reply_text=claim), _REPLY)
+    response = LLMCompanionDialogueService(stub).reply(CompanionDialogueRequest(text="过桥要注意什么？"))
+    assert stub.calls == 2
+    assert response.reply_text == _REPLY["reply_text"]
+
+
+@pytest.mark.parametrize("line", ["我会打断敌人的治疗。", "我不会给你套护盾。", "我会用箭掩护你。"])
+def test_real_cover_or_declining_a_spell_does_not_trigger_a_retry(line: str) -> None:
+    stub = TwoRoundStubClient(dict(_REPLY, reply_text=line), _REPLY)
+    response = LLMCompanionDialogueService(stub).reply(CompanionDialogueRequest(text="能帮我吗？"))
+    assert stub.calls == 1
+    assert response.reply_text == line
 
 
 def test_first_round_prompt_offers_the_tool_menu() -> None:

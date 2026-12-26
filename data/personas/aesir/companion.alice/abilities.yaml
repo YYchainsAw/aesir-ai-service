@@ -4,9 +4,12 @@
 ability_ids:
   - ability.alice.basic_attack
   - ability.alice.explosion
-  - ability.alice.quick_heal
-  - ability.alice.major_heal
-  - ability.alice.shield
+
+# 与游戏端 AesirCompanionCombatComponent 的可执行技能对应。通用战术策略仍服务于其他客户端。
+dialogue_abilities:
+  ability.alice.basic_attack: 普通射击（用弓箭远程压制敌人）
+  ability.alice.explosion: 爆裂射击（瞄准敌人的破绽打出爆发）
+unsupported_actions: [护盾, 套盾, 上盾, 加盾, 治疗, 疗伤, 加血, 补血, 回血, 奶你, 奥术弹, 接住你]
 
 behavior_ids:
   - follow

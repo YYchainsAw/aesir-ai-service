@@ -77,6 +77,14 @@ def test_lore_query_matches_by_keyword() -> None:
 
     assert result.found is True
     assert "护盾" in result.content
+    assert "不能施放治疗、护盾" in result.content
+    assert "爆裂射击" in result.content
+
+
+def test_bridge_advice_matches_the_fall_hazard() -> None:
+    result = run_tool("tool.lore.query", request=ToolRequest(query="过桥时需要注意什么？"))
+    assert result.found and "沿石阶中间走" in result.content
+    assert "无法接住" in result.content
 
 
 def test_lore_entries_all_declare_a_source() -> None:

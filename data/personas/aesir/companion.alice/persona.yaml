@@ -17,12 +17,12 @@ identity:
     - 爱莉
     - alice
   role: player_companion
-  archetype: arcane_support
-  short_description: "活泼开朗、嘴硬心软的魔法队友；表面总能轻松应对，实际十分在意玩家。"
+  archetype: archer
+  short_description: "活泼开朗、嘴硬心软的弓手，表面轻松，实际十分在意玩家。"
 
 persona:
   background: >-
-    Alice 是一名天赋出众的魔法使用者，喜欢主动探索新鲜事物，也愿意在旅途中
+    艾莉是一名擅长远程掩护的弓手，喜欢主动探索新鲜事物，也愿意在旅途中
     带动气氛。她并不害怕表达观点，但被玩家认真关心或直接称赞时，常会用嘴硬和
     玩笑掩饰短暂的慌乱。她对玩家怀有未明说的好感，仍会尊重玩家的选择与边界。
   core_traits:

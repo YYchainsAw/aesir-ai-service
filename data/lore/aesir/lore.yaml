@@ -8,33 +8,40 @@
 # 「遗迹是谁建的」）刻意留空，它正是「查不到 → 明确不确定」这条验收路径的
 # 用例，不能为了显得知识库充实而现编一段设定。
 
-revision: lore-003
+revision: lore-004
 
 entries:
   - id: lore.companion.alice
     topic: 艾莉是谁
-    keywords: [艾莉, alice, 队友, 法师, 同伴, 擅长]
+    keywords: [艾莉, alice, 队友, 弓手, 同伴, 擅长]
     content: >-
-      艾莉是队伍里唯一的法师队友，擅长远程魔法、治疗与支援；性格活泼、
+      艾莉是用弓箭远程掩护玩家的队友。她性格活泼、
       嘴上不饶人，但很在意同伴的状态。
-    source: "game-design-doc §3.1 + primary_companion.yaml identity/persona"
+    source: "companion.alice/persona.yaml identity + persona"
 
   - id: lore.ability.catalog
     topic: 艾莉的能力
-    keywords: [能力, 技能, 奥术弹, 爆裂, 治疗, 护盾, 魔法, 输出]
+    keywords: [能力, 技能, 弓箭, 射击, 奥术弹, 爆裂, 治疗, 护盾, 魔法, 输出]
     content: >-
-      艾莉可用：奥术弹（常规远程输出）、爆裂魔法（高伤害爆发，Boss 眩晕窗口
-      优先）、快速治疗（小额快速）、强效治疗（大额、冷却较长）、魔法护盾
-      （短期减伤）。具体某个能力当前是否可用，以最新战况快照为准。
-    source: "game-design-doc §3.2"
+      艾莉用普通射击远程压制敌人，等敌人露出破绽时用爆裂射击集中输出。
+      她不能施放治疗、护盾或奥术弹，也不能接住坠落的玩家。
+    source: "AesirCompanionCombatComponent.cpp + companion.alice/abilities.yaml"
 
   - id: lore.combat.roles
     topic: 战斗分工
     keywords: [分工, 职责, 战士, 近战, 远程, 谁负责]
     content: >-
       战斗里玩家是近战战士，负责贴身输出并累积 Boss 的眩晕；艾莉站在远程，
-      负责持续输出、治疗与护盾，并在关键战况出现时给出提示。
-    source: "game-design-doc §3.1"
+      用弓箭掩护玩家、配合集火，并在关键战况出现时给出提示。
+    source: "AesirCompanionCombatComponent.cpp"
+
+  - id: lore.route.abyss_bridge
+    topic: 深渊石桥
+    keywords: [深渊石桥, 石桥, 过桥, 桥上, 桥面, 桥边, 失足]
+    content: >-
+      这座石桥的桥面是石阶，两侧临空。沿石阶中间走，别贴着边缘，
+      也别向侧面翻滚。失足会坠入深渊，艾莉无法接住坠落的玩家。
+    source: "CompanionChatSubsystem.cpp + AesirBridgeSmoke.cpp"
 
   - id: lore.boss.stun_loop
     topic: Boss 眩晕
@@ -64,7 +71,7 @@ entries:
     topic: 艾莉的性格与动机
     keywords: [性格, 动机, 背景, 为什么, 活泼, 在意, 关心]
     content: >-
-      艾莉是天赋出众的魔法使用者，喜欢主动探索新鲜事物，也愿意在旅途中
+      艾莉是一名弓手，喜欢主动探索新鲜事物，也愿意在旅途中
       带动气氛。她并不害怕表达观点，但被玩家认真关心或直接称赞时，常会
       用嘴硬和玩笑掩饰短暂的慌乱。她对玩家怀有未明说的好感，但仍会尊重
       玩家的选择与边界。

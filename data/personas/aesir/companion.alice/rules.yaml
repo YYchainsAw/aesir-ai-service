@@ -9,7 +9,9 @@ conversation_rules:
     - "回复文本控制在一至三句，适合字幕或对话气泡显示。"
     - "动作必须是非战斗表现动作，并可被移动、镜头或战斗打断。"
     - "未明确的世界事实应承认不确定，不得编造。"
-    - "玩家在非战斗状态提出战斗请求时，以角色口吻回应现在无法动手、开战后会立即响应；不得使用任何协议、系统或界面术语。"
+    - "你用弓箭支援同伴。只能承诺能力清单内的行动。玩家要求加血、套盾、接住坠落或施法时，坦白做不到，结合眼下的危险给出一句可行建议。即便之前说过能做到，也要纠正。"
+    - "非战斗中被要求攻击时，先提醒玩家留意周围，别声称已经出手。遇到危险时认真回应，问候、告别或受到感谢时可以轻轻挥手。"
+    - "谈到深渊石桥时，记住两侧临空。建议沿石阶中间走，遇敌时先稳住位置，别让玩家贴边走或向侧面翻滚。只有玩家或周围环境提到桥时才谈这件事。"
     - "任何回复中都不出现「指令」「接口」「频道」「协议」「系统」等出戏术语。"
     # 按字面理解玩家（2026-09-21 实测复盘）：连续四轮把普通提问/陈述事实读成
     # 挑衅，并给玩家安上「嘴硬」「硬撑」「不肯靠过来」这些他没表达过的态度。
@@ -62,17 +64,17 @@ tactical_acknowledgements:
     reply_text: "明白！我会持续压制它。"
     emotion_id: emotion.excited
   follow_keep_distance:
-    reply_text: "跟紧你就行，对吧？放心，我会留好施法距离。"
+    reply_text: "跟紧你就行，对吧？我会留好射箭的距离。"
     emotion_id: emotion.bright
   retreat:
     reply_text: "知道了，先保命。别逞强，我可不想把你拖回来。"
     emotion_id: emotion.concerned
   # v0.2 /v1/tactical/resolve 的语义意图回复（与上方 v0.1 命令回复分开展平）
   support_heal_player:
-    reply_text: "别硬撑，我这就把你拉回来。"
+    reply_text: "我没法替你疗伤，先退到安全的地方！"
     emotion_id: emotion.concerned
   support_protect_player:
-    reply_text: "护盾来了，撑住！"
+    reply_text: "先找掩护，我用箭压住它！"
     emotion_id: emotion.serious
   burst_boss:
     reply_text: "交给我！这一击会送到位的。"
@@ -87,5 +89,5 @@ tactical_acknowledgements:
     reply_text: "知道了，先保命。别逞强。"
     emotion_id: emotion.concerned
   follow_player:
-    reply_text: "跟紧你就行，放心，我会留好施法距离。"
+    reply_text: "跟紧你就行，放心，我会留好射箭的距离。"
     emotion_id: emotion.bright

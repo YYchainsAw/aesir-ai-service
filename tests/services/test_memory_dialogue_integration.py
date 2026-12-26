@@ -230,7 +230,7 @@ class _StubReplyTopicsLLM:
     def generate_json(self, *, system_prompt: str, user_prompt: str, temperature: float = 0.2):
         return {
             "action": "reply",
-            "reply_text": "钓鱼的事先放放，我先给你挂个护盾。",
+            "reply_text": "钓鱼的事先放放。护盾我不会，弓箭倒是随时能用。",
             "emotion_id": "emotion.concerned",
             "gesture_id": "gesture.small_wave",
             "facial_expression_id": "face.concerned",
