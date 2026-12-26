@@ -96,6 +96,49 @@ def test_rule_text_without_matching_command_never_issues_action(
     assert body["reply_text"]
     assert "INTENT_UNRECOGNIZED" in body["observability"]["reason_codes"]
     assert "CHITCHAT_DIALOGUE" in body["observability"]["reason_codes"]
+    assert "presentation" not in body  # strict legacy clients
+
+
+def test_scoped_chitchat_preserves_llm_presentation_on_opt_in_and_replay(h, monkeypatch):
+    from app.services.companion import llm_dialogue_service
+
+    reply = {
+        "reply_text": "有你陪着，真好。",
+        "emotion_id": "emotion.pleased",
+        "gesture_id": "gesture.enthusiastic_nod",
+        "facial_expression_id": "face.gentle_smile",
+        "interruptible": False,
+    }
+
+    class CompanionClient:
+        calls = 0
+
+        def generate_json(self, **kwargs):
+            self.calls += 1
+            return reply.copy()
+
+    client = CompanionClient()
+    monkeypatch.setenv("AESIR_INTENT_BACKEND", "rule")
+    monkeypatch.setenv("AESIR_COMPANION_BACKEND", "llm")
+    monkeypatch.setattr(llm_dialogue_service, "create_llm_client", lambda: client)
+    context = h.bind()
+    headers = {"X-Aesir-Dialogue-Presentation": "1"}
+    payload = h.agent(context, text="今天的晚霞好漂亮啊")
+    for _ in range(2):
+        response = h.client.post("/v1/scoped/agent/step", json=payload, headers=headers)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["action"] == "none" and body["directive"] is None
+        assert body["observability"]["source"] == "llm"
+        assert body["reply_text"] == reply["reply_text"]
+        assert body["presentation"] == {**reply, "gaze_target_id": None}
+    assert client.calls == 1
+
+    command = h.agent(context, text="艾莉，跟着我")
+    response = h.client.post("/v1/scoped/agent/step", json=command, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["action"] == "directive"
+    assert "presentation" not in response.json()
 
 
 @pytest.mark.parametrize("companion_id,name", [

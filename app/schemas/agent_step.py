@@ -13,7 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.directives.common import DirectiveEnvelope
+from app.schemas.directives.common import DirectiveEnvelope, DirectivePresentation
 from app.schemas.world_context import WorldContext
 
 PROTOCOL_VERSION = "0.3"
@@ -56,5 +56,7 @@ class AgentStepResponse(BaseModel):
     companion_id: str
     action: Literal["none", "directive"] = "none"   # none = 空动作轻量返回
     directive: DirectiveEnvelope | None = None
+    # Internal handoff to the scoped adapter. Preserve the legacy 0.3 wire shape.
+    presentation: DirectivePresentation | None = Field(default=None, exclude=True)
     reply_text: str = ""                             # 无表现块时的简短文本（如澄清请求）
     observability: AgentStepObservability

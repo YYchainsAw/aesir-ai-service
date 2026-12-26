@@ -13,7 +13,7 @@ from app.schemas.tactical_execution import ReceiptResult
 from app.schemas.world_context import WorldContext, WorldInteractable
 from app.schemas.world_event import WorldEvent, WorldEventObservability, WorldEventReaction
 from app.schemas.agent_step import AgentStepObservability
-from app.schemas.directives.common import DirectiveEnvelope
+from app.schemas.directives.common import DirectiveEnvelope, DirectivePresentation
 
 PROTOCOL_VERSION = "0.4"
 _COMBAT_EVENTS = frozenset({
@@ -313,11 +313,14 @@ class ScopedAgentResponse(ScopedResponseBase):
     timing: ScopedTimingResponse
     action: Literal["none", "directive"]
     directive: ScopedDirective | None
+    presentation: DirectivePresentation | None = Field(default=None, exclude_if=lambda value: value is None)
     reply_text: str = ""
     observability: AgentStepObservability
 
     @model_validator(mode="after")
     def _action(self) -> "ScopedAgentResponse":
+        if self.presentation and (self.action != "none" or self.presentation.reply_text != self.reply_text):
+            raise ValueError("dialogue presentation must match a non-directive reply")
         if (self.action == "directive") != (self.directive is not None):
             raise ValueError("action and directive must agree")
         if self.directive is not None and self.directive.agent_id != self.scope.companion_id:
