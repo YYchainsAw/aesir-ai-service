@@ -8,6 +8,24 @@ import pytest
 from scripts import verify_sql_recovery as probe
 
 
+def test_bridge_requires_durable_player_replies_and_a_new_binding():
+    ids = {"1111", "2222", "3333"}
+    log = "\n".join(f"Companion scoped response: request={rid} run=abc origin=player_command"
+                    for rid in sorted(ids))
+    log += ("\nCompanion scoped response: request=4444 run=abc origin=heartbeat"
+            "\nCompanion chat reply: source=llm chars=34 action=none"
+            "\nCOMPANION_CHAT_SMOKE_PASS\nBRIDGE_RECOVERY_PASS\nBRIDGE_SMOKE_PASS")
+    assert probe.validate_bridge(log, ids, live=True)["confirmed_player_requests"] == 3
+    with pytest.raises(RuntimeError, match="BRIDGE_RECOVERY_PASS"):
+        probe.validate_bridge(log.replace("BRIDGE_RECOVERY_PASS", ""), ids, live=False)
+    with pytest.raises(RuntimeError, match="distinct"):
+        probe.validate_bridge(log, {"1111", "2222", "4444"}, live=False)
+    with pytest.raises(RuntimeError, match="distinct"):
+        probe.validate_bridge(log.replace("2222", "1111"), ids, live=False)
+    with pytest.raises(RuntimeError, match="live LLM"):
+        probe.validate_bridge(log.replace("source=llm", "source=rule"), ids, live=True)
+
+
 def test_restore_only_uses_drill_client_profile_and_fresh_database(tmp_path, monkeypatch):
     binaries = tmp_path / "mysql bin"
     content = b"synthetic sql\n"

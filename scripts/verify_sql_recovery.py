@@ -2,7 +2,9 @@
 
 python -m scripts.verify_sql_recovery --mysqld PATH --redis-server PATH [--restore]
 Use local test binaries. All state lives under a new temporary directory. Only
-test-generated secrets are used. The JSON report contains no credentials or text.
+test-generated database and player credentials are used. The JSON report contains no credentials or text.
+Add --ue-editor PATH --ue-project PATH for the in-game bridge drill, optionally
+with --live-llm to send its test prompts to the LLM configured in .env.
 --restore additionally runs mysqldump and mysql from the supplied server's bin
 directory and boots a worker against a fresh database and an empty Redis index.
 """
@@ -12,6 +14,7 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -292,12 +295,74 @@ def exercise(redis_version, *, restore=None):
             "fact_replay_duplicate": True, "unchanged_state_version": after["state_version"], **recovery}
 
 
+def validate_bridge(log, completed, *, live):
+    """Correlate player replies (not heartbeats) with the durable journal."""
+    for marker in ("COMPANION_CHAT_SMOKE_PASS", "BRIDGE_RECOVERY_PASS", "BRIDGE_SMOKE_PASS"):
+        if marker not in log:
+            raise RuntimeError(f"missing UE check: {marker}")
+    requests = re.findall(r"Companion scoped response: request=([\da-fA-F-]+) .*origin=player_command", log)
+    if len(set(requests)) != 3 or len(requests) != 3 or not set(requests) <= completed:
+        raise RuntimeError("expected three distinct confirmed player requests")
+    if live and not re.search(r"Companion chat reply: source=llm chars=[1-9]\d* action=none", log):
+        raise RuntimeError("no live LLM reply from the UE dialogue")
+    return {"confirmed_player_requests": len(requests), "fresh_binding_after_retry": True,
+            "live_llm_verified": live}
+
+
+def exercise_bridge(work, editor, project, *, live):
+    from app.persistence import auth
+    from app.persistence.database import database_for_initialization, reset_database
+    from app.persistence.journal import operations
+    from sqlalchemy import select
+
+    options = {}
+    if live:
+        from dotenv import dotenv_values
+        settings = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
+        if settings.get("AESIR_COMPANION_BACKEND") != "llm" or not settings.get("LLM_API_KEY"):
+            raise RuntimeError("live LLM is not configured")
+        options = {k: settings[k] for k in ("AESIR_COMPANION_BACKEND", "LLM_API_KEY", "LLM_BASE_URL",
+                   "LLM_MODEL", "LLM_TIMEOUT_SECONDS", "LLM_THINKING_MODE") if settings.get(k)}
+
+    db = database_for_initialization()
+    reset_database(db)
+    try:
+        player, save = uuid4(), uuid4()
+        auth.register_player("aesir", player)
+        auth.grant_save("aesir", player, save)
+        # Neither service secrets nor the developer's usual save should reach this process.
+        client = {k: v for k, v in os.environ.items() if not k.startswith(("AESIR_", "LLM_"))}
+        log = work / "bridge.log"
+        with service(**options) as address:
+            client.update(AESIR_NPC_BASE_URL=f"http://127.0.0.1:{address}",
+                          AESIR_NPC_SAVE_ID=str(save), AESIR_NPC_BEARER_TOKEN=auth.issue_token("aesir", player))
+            args = [str(editor.resolve()), str(project.resolve()), "/Game/Main", "-game", "-unattended",
+                    "-DisablePython", "-NoSplash", "-nop4", "-nosound", "-RenderOffscreen", "-windowed",
+                    "-ForceRes", "-ResX=1280", "-ResY=720", f"-UserDir={work / 'client'}", f"-AbsLog={log}",
+                    "-ExecCmds=t.IdleWhenNotForeground 0,t.MaxFPS 60,r.ScreenPercentage 50,Aesir.Bridge.Smoke",
+                    "-AesirBossPolicy=BT",
+                    "-AesirLiveChatProbe", "-AesirBridgeRetryProbe", "-AesirRecoveryProbe"]
+            subprocess.run(args, env=client, timeout=900, check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with db.engine.connect() as conn:
+            completed = set(conn.scalars(select(operations.c.request_id).where(
+                operations.c.state == "complete", operations.c.confirmed_version.is_not(None))))
+        return validate_bridge(log.read_text(encoding="utf-8", errors="replace"), completed, live=live)
+    finally:
+        reset_database()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysqld", type=Path, required=True)
     parser.add_argument("--redis-server", type=Path, required=True)
     parser.add_argument("--restore", action="store_true", help="Restore the test dump to an empty database.")
+    parser.add_argument("--ue-editor", type=Path, help="Also run the UE bridge recovery test via UnrealEditor-Cmd.exe.")
+    parser.add_argument("--ue-project", type=Path, help="AesirWarden.uproject with a compiled Development Editor.")
+    parser.add_argument("--live-llm", action="store_true", help="Send the UE test prompts to the LLM configured in .env.")
     args = parser.parse_args()
+    if bool(args.ue_editor) != bool(args.ue_project) or (args.live_llm and not args.ue_editor):
+        parser.error("the UE probe requires both --ue-editor and --ue-project")
     if not __debug__:
         parser.error("run without -O to enable assertions")
     for key in list(os.environ):
@@ -314,7 +379,10 @@ def main():
         mysqld = args.mysqld.resolve()
         with databases(work, mysqld, args.redis_server.resolve(), provision_clone=args.restore) as version:
             restore = (lambda: restore_to_empty(work, mysqld.parent)) if args.restore else None
-            print(json.dumps(exercise(version, restore=restore), indent=2))
+            report = exercise(version, restore=restore)
+            if args.ue_editor:
+                report["bridge"] = exercise_bridge(work, args.ue_editor, args.ue_project, live=args.live_llm)
+            print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
