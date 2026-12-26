@@ -510,6 +510,13 @@ def _chitchat_dialogue_step(request: AgentStepRequest) -> AgentStepResponse:
         companion_id=request.companion_id,
         action="none",
         reply_text=dialogue.reply_text,
+        presentation=DirectivePresentation(
+            reply_text=dialogue.reply_text,
+            emotion_id=dialogue.emotion_id,
+            gesture_id=dialogue.gesture_id,
+            facial_expression_id=dialogue.facial_expression_id,
+            interruptible=dialogue.interruptible,
+        ) if 0 < len(dialogue.reply_text) <= 500 else None,
         observability=AgentStepObservability(
             source=obs_source,
             reason_codes=reason_codes,

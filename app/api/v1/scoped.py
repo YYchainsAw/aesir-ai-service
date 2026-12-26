@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 
 from fastapi.responses import JSONResponse
 
@@ -273,7 +273,8 @@ def control_encounter(request: EncounterControlRequest, principal: Principal = D
 
 
 @router.post("/agent/step", response_model=ScopedAgentResponse)
-def agent_step(request: ScopedAgentRequest, principal: Principal = Depends(require_permission("npc:use"))):
+def agent_step(request: ScopedAgentRequest, principal: Principal = Depends(require_permission("npc:use")),
+               x_aesir_dialogue_presentation: str | None = Header(default=None)):
     from app.services.agency.agent_service import agent_step as legacy_step
     from app.schemas.agent_step import AgentStepRequest
 
@@ -281,7 +282,12 @@ def agent_step(request: ScopedAgentRequest, principal: Principal = Depends(requi
         legacy = AgentStepRequest(request_id=request.request_id, companion_id=request.companion_id,
                                   world_context=request.world_context, text=request.text,
                                   session_id=str(request.session_id))
-        output = legacy_step(legacy).model_dump(mode="json")
+        step = legacy_step(legacy)
+        output = step.model_dump(mode="json")
+        # Older UE builds reject additional top-level keys. Store the negotiated
+        # result with the request so retries and status polls replay the same reply.
+        if x_aesir_dialogue_presentation == "1" and step.presentation is not None:
+            output["presentation"] = step.presentation.model_dump(mode="json")
         directive = _directive(scope, request, output.pop("directive"))
         output.pop("protocol_version")
         output.pop("companion_id")
