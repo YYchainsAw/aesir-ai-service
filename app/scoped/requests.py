@@ -270,8 +270,18 @@ class RequestCoordinator:
                 raise ScopeError(entry.error.status_code, entry.error.code, entry.error.message, entry.request_id)
             return deepcopy(entry.result)
 
+    def _release_slot(self, key, entry):
+        # Under scheduler.exclusive(). A heartbeat or a cancelled waiter must
+        # never release the running dialogue's session lock.
+        if not entry.serial:
+            return
+        if self.scheduler.owns_running_slot(key, entry):
+            self.scheduler.release(key, entry)
+        else:
+            self.scheduler.dequeue(key)
+
     def submit(self, scope, operation, request_id, *, serial=True,
-               budget=None, validate=None) -> str:
+               budget=None, validate=None, enqueue=None) -> str:
         """阶段 2 v0.5：只做校验 + 容量准入 + 登记入队，不执行业务。
 
         返回登记后的状态（``queued`` 或 ``running``——立即获槽时）。业务闭包
@@ -301,9 +311,20 @@ class RequestCoordinator:
             self._entries[key] = entry
             if serial and immediate:
                 self.scheduler.start(key, entry)
+            if enqueue is not None:
+                # Only enqueue a new owner. The pool uses an unbounded queue;
+                # workers acquire this same lock before starting the action.
+                try:
+                    enqueue()
+                except Exception as exc:
+                    del self._entries[key]
+                    self._release_slot(key, entry)
+                    self.scheduler.notify_all()
+                    raise NotStartedError(503, "REQUEST_QUEUE_FULL",
+                                          "Could not enqueue the request.", request_id) from exc
             return entry.state
 
-    def run_submitted(self, scope, operation, request_id, action) -> None:
+    def run_submitted(self, scope, operation, request_id, action):
         """后台池执行已登记的请求：占槽等待 → 跑业务 → 落结果/错误。
 
         与 ``execute`` 的执行段逐字节一致，区别只在 entry 已由 ``submit``
@@ -366,7 +387,7 @@ class RequestCoordinator:
             _active.reset(active_token)
             with self.scheduler.exclusive():
                 entry.inflight = False
-                self.scheduler.release(key, entry)
+                self._release_slot(key, entry)
                 self.scheduler.notify_all()
 
     def execute(self, scope, operation, request_id, action, *, serial=True,
@@ -455,7 +476,7 @@ class RequestCoordinator:
             # No token is held here; wake cancelled, duplicate and FIFO waiters.
             with self.scheduler.exclusive():
                 entry.inflight = False
-                self.scheduler.release(key, entry)
+                self._release_slot(key, entry)
                 self.scheduler.notify_all()
 
     def failure_after_operation(self, scope, operation, request_id, error: Exception) -> Exception:

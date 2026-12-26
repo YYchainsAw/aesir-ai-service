@@ -1,0 +1,19 @@
+{
+  "candidate": "boss-sim-007-windows-fast",
+  "selection": "Retain balanced seed 2 and aggressive/defensive seed 1. This is the three-style actor used by UE, with validated schema-v4 masks and CPU PPO replay. The first D0 comparison passed 23 of 24 pairs. Keep the timeout and its retest separate. The final game build still requires full encounters, retry and fallback checks.",
+  "model_descriptor": "rl/boss/deployment.json",
+  "source_commit": "723b56ba0ad3b8f0b5d7cb61bad1b3179818676f",
+  "source_manifest_sha256": "91b034ff8fffb6c117322598723c3a83e33475d2811f1d911d559f7df2292763",
+  "ue_export_commit": "b272a89ef0a7bbe698b84591d4c3bc41875e54ad",
+  "actor_runtime": "python-stdlib-tanh-v1",
+  "exe_sha256": "942833accebd2c3abc006bab56900e91d5e523f10c5eb83a79fc70b70aa25d00",
+  "manifest_sha256": "720cdd8704cc42c6df9a075498d546b88430a059ba7a860a254a1b1aea172e20",
+  "file_count": 297,
+  "inventory_sha256": "6a2e4dc03742a259c8903ddfac846e77446560a9bfa12c0ccff237811586c046",
+  "rebuild": {
+    "inputs": "Restore the original Windows bundle including all three reviewed ZIP files under ThirdParty/BossPolicy/Windows. Rebuild to a NEW directory. Review any binary drift before changing pins.",
+    "export": "Python 3.11, torch 2.7.1 CPU, stable-baselines3 2.7.1, sb3-contrib 2.7.1",
+    "builder": "Isolated Python 3.11, pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11",
+    "from_ue_root": "python Scripts/Boss/build_fast_policy.py --builder Saved/BossBuilder/Scripts/python.exe --output Saved/BossCandidate"
+  }
+}
