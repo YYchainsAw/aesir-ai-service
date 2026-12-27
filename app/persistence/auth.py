@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import base64
 import hashlib
+import hmac
 import math
 import re
 import secrets
@@ -27,6 +29,9 @@ from app.scoped.errors import ScopeError
 
 PERMISSIONS = frozenset({"npc:use", "console:read", "memory:reset", "docs:read"})
 DEVELOPMENT_PERMISSIONS = PERMISSIONS
+_GUEST_ROLE = "guest:alice"
+_ALL_GUESTS = UUID(int=0)
+_GUEST_TTL_SECONDS = 30 * 86400
 
 players = Table(
     "access_players", metadata,
@@ -205,7 +210,11 @@ def _read_principal(connection, credential_id, *, token_hash=None):
     if active is not True:
         raise _invalid()
     permissions = frozenset(row["permissions"].split(","))
-    if not permissions or not permissions <= PERMISSIONS:
+    if row["permissions"] == _GUEST_ROLE:
+        if not getattr(get_settings(), "scope_guest_enabled", False):
+            raise _invalid()
+        permissions = frozenset({"npc:use", _GUEST_ROLE})
+    elif not permissions or not permissions <= PERMISSIONS:
         raise _unavailable()
     saves = connection.execute(select(save_grants.c.save_id).where(
         (save_grants.c.game_id == row["game_id"]) & (save_grants.c.player_id == row["player_id"])
@@ -279,7 +288,8 @@ def _reserve(game_id, player_id, kind, window_seconds, limit):
                     changed = connection.execute(update(quota_usage).where(condition & (quota_usage.c.used < limit))
                                                  .values(used=quota_usage.c.used + 1))
                     if changed.rowcount != 1:
-                        code = "UPSTREAM_QUOTA_EXCEEDED" if kind == "upstream" else "REQUEST_QUOTA_EXCEEDED"
+                        code = ("UPSTREAM_QUOTA_EXCEEDED" if kind in {"upstream", "guest_global"}
+                                else "REQUEST_QUOTA_EXCEEDED")
                         raise ScopeError(429, code, "The configured player admission limit was reached.")
                     used = row[0] + 1
                 return {"kind": kind, "used": used, "limit": limit, "window_start": window_start}
@@ -308,5 +318,78 @@ def reserve_upstream_quota(scope=None):
     scope = scope or current_scope()
     validate_principal(principal, scope)
     game_id = scope.npc.game_id if scope is not None else principal.game_id
-    return _reserve(game_id, principal.player_id, "upstream", 86400,
-                    getattr(get_settings(), "scope_upstream_quota_per_day", 200))
+    settings = get_settings()
+    limit = getattr(settings, "scope_upstream_quota_per_day", 200)
+    if _GUEST_ROLE in principal.permissions:
+        usage = _reserve(game_id, principal.player_id, "upstream", 86400,
+                         min(limit, settings.scope_guest_upstream_per_day))
+        _reserve(game_id, _ALL_GUESTS, "guest_global", 86400, settings.scope_guest_total_upstream_per_day)
+        return usage
+    return _reserve(game_id, principal.player_id, "upstream", 86400, limit)
+
+
+def bootstrap_guest(installation: bytes, address: str):
+    """One installation owns a single, server-assigned player/save pair.
+
+    Only the hash-derived lookup id and bearer digest are stored. The DPAPI
+    secret never becomes an API bearer. Replaying a lost response is safe.
+    """
+    settings = get_settings()
+    if (not settings.scope_guest_enabled or settings.scope_identity_backend != "bearer"
+            or settings.scope_storage_backend != "sql" or settings.game_id != "aesir"):
+        raise ScopeError(404, "GUEST_DISABLED", "Guest enrolment is disabled.")
+    if len(installation) != 32 or not address:
+        raise _invalid()
+    game = settings.game_id
+    source = UUID(bytes=hashlib.sha256(address.encode()).digest()[:16])
+    _reserve(game, source, "guest_start", 60, 30)
+    key = UUID(bytes=hashlib.sha256(b"aesir-install-v1:" + installation).digest()[:16])
+    match = credentials.c.credential_id == str(key)
+    engine = _engine()
+    try:
+        with engine.connect() as connection:
+            known = connection.execute(select(credentials.c.credential_id).where(match)).first()
+        if not known:
+            _reserve(game, source, "guest_new_ip", 3600, settings.scope_guest_registrations_per_ip_hour)
+            _reserve(game, _ALL_GUESTS, "guest_new", 86400, settings.scope_guest_registrations_per_day)
+        for attempt in range(2):
+            try:
+                with engine.begin() as connection:
+                    row = connection.execute(select(credentials).where(match).with_for_update()).mappings().first()
+                    now = int(_now())
+                    if row is None:
+                        if known:
+                            raise _invalid()
+                        player, save = str(uuid4()), str(uuid4())
+                        connection.execute(insert(players).values(game_id=game, player_id=player, active=True))
+                        connection.execute(insert(save_grants).values(
+                            game_id=game, player_id=player, save_id=save, active=True))
+                    else:
+                        if row["revoked"] or row["game_id"] != game or row["permissions"] != _GUEST_ROLE:
+                            raise _invalid()
+                        player = row["player_id"]
+                    # Keep the same bearer across retries, rotate on expiry only.
+                    expires = int(row["expires_at"]) if row is not None else 0
+                    if expires <= now:
+                        expires = now + _GUEST_TTL_SECONDS
+                    payload = f"alice-access-v1:{player}:{expires}".encode()
+                    secret = base64.urlsafe_b64encode(hmac.digest(installation, payload, "sha256")).decode().rstrip("=")
+                    token = f"aw1.{key.hex}.{secret}"
+                    digest = hashlib.sha256(token.encode()).hexdigest()
+                    if row is None:
+                        connection.execute(insert(credentials).values(
+                            credential_id=str(key), game_id=game, player_id=player, permissions=_GUEST_ROLE,
+                            secret_hash=digest, created_at=now, expires_at=expires, revoked=False))
+                    elif row["expires_at"] <= now:
+                        connection.execute(update(credentials).where(match).values(
+                            secret_hash=digest, created_at=now, expires_at=expires))
+                    principal = _read_principal(connection, key, token_hash=digest)
+                    if len(principal.save_ids) != 1:
+                        raise _invalid()
+                    return dict(player_id=player, save_id=str(next(iter(principal.save_ids))),
+                                access_token=token, expires_at=expires)
+            except IntegrityError:
+                if attempt:
+                    raise
+    except SQLAlchemyError as error:
+        raise _unavailable() from error

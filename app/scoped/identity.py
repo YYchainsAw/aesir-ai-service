@@ -71,6 +71,8 @@ def resolve_npc_scope(
     principal: Principal, save_id: UUID, companion_id: str
 ) -> NpcScope:
     save_id = UUID(str(save_id))
+    if "guest:alice" in principal.permissions and companion_id != "companion.alice":
+        raise ScopeError(403, "SCOPE_FORBIDDEN", "This guest can only access Alice.")
     if save_id not in principal.save_ids:
         raise ScopeError(403, "SCOPE_FORBIDDEN", "The requested save is not owned by this player.")
     try:

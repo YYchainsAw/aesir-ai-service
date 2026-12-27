@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     scope_database_url_file: str = ""  # 可从站点根外0600文件读取，避免命令参数泄露
     scope_database_pool_size: int = Field(default=5, ge=1, le=10)
     scope_sqlite_test_mode: bool = False  # SQLite仅显式隔离测试，不作为MySQL故障回退
+    # Public guest enrolment is opt-in and requires the production SQL/bearer backend.
+    scope_guest_enabled: bool = False
+    scope_guest_registrations_per_ip_hour: int = Field(default=8, ge=1)
+    scope_guest_registrations_per_day: int = Field(default=100, ge=1)
+    scope_guest_upstream_per_day: int = Field(default=30, ge=1)
+    scope_guest_total_upstream_per_day: int = Field(default=500, ge=1)
     scope_request_quota_per_minute: int = Field(default=120, ge=1)
     scope_upstream_quota_per_day: int = Field(default=200, ge=1)
     scope_sync_batch_limit: int = Field(default=50, ge=1, le=100)

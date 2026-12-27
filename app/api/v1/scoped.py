@@ -1,5 +1,6 @@
 """v0.4 JSON 边界：可信归属→显式绑定→预算/去重→共享业务→最终屏障。"""
 import hashlib
+import re
 import json
 from dataclasses import dataclass
 from uuid import UUID, uuid4
@@ -39,6 +40,20 @@ from app.services.transcribers.base import AudioValidationError, TranscriptionEr
 from app.services.transcribers.factory import get_transcriber
 
 router = APIRouter(prefix="/v1/scoped", tags=["scoped-v0.4"])
+
+
+@router.post("/guest/bootstrap", include_in_schema=False)
+def guest_bootstrap(request: Request):
+    from app.persistence.auth import bootstrap_guest
+
+    # Only use the ASGI peer. The trusted local reverse proxy sets the forwarding chain.
+    auth = request.headers.get("authorization", "")
+    if (request.query_params or request.headers.get("content-length", "0") != "0"
+            or request.headers.get("transfer-encoding") or not request.client
+            or not re.fullmatch(r"AesirInstall [A-Fa-f0-9]{64}", auth)):
+        raise ScopeError(400, "INVALID_INSTALLATION", "An installation credential is required.")
+    result = bootstrap_guest(bytes.fromhex(auth.split()[1]), request.client.host)
+    return JSONResponse(result, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
 @dataclass(frozen=True)
@@ -347,6 +362,8 @@ def voice_chat(
     The first release keeps voice synchronous (v0.4).  UE can move to text
     v0.5 after ASR returns; the server does not expose an unscoped voice path.
     """
+    if "guest:alice" in principal.permissions:
+        raise ScopeError(403, "PERMISSION_DENIED", "Voice input is unavailable for guests.")
     if protocol_version != "0.4":
         raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", "Scoped voice currently supports protocol_version 0.4")
 
