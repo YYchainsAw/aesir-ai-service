@@ -339,3 +339,73 @@ def test_corrupt_expiry_is_unavailable_without_accepting_or_leaking_a_credential
     connection = SimpleNamespace(execute=lambda _statement: result)
     error = rejected(lambda: auth._read_principal(connection, player.principal.credential_id), 503, "AUTH_UNAVAILABLE")
     assert player.token not in error.message
+
+
+def test_guest_first_launch_replay_isolation_expiry_and_revocation(access, monkeypatch):
+    client = TestClient(app)
+    path = "/v1/scoped/guest/bootstrap"
+    headers = {"Authorization": "AesirInstall " + "ab"*32}
+    assert client.post(path, headers=headers).status_code == 404
+    monkeypatch.setenv("AESIR_SCOPE_GUEST_ENABLED", "true")
+    assert client.post(path).status_code == 400
+    assert client.post(path, headers=headers, json={"save_id": str(uuid4())}).status_code == 400
+    first = client.post(path, headers=headers)
+    assert first.status_code == 200 and first.headers["cache-control"] == "no-store"
+    data = first.json()
+    assert client.post(path, headers=headers).json() == data
+    principal = auth.authenticate_token(data["access_token"])
+    assert principal.permissions == {"npc:use", "guest:alice"}
+    assert str(principal.player_id) == data["player_id"]
+    assert {str(v) for v in principal.save_ids} == {data["save_id"]}
+    other = client.post(path, headers={"Authorization": "AesirInstall " + "cd"*32}).json()
+    assert other["player_id"] != data["player_id"] and other["save_id"] != data["save_id"]
+    from app.scoped.identity import resolve_npc_scope
+    for save, npc in ((other["save_id"], "companion.alice"), (data["save_id"], "companion.bruno")):
+        rejected(lambda: resolve_npc_scope(principal, save, npc), 403, "SCOPE_FORBIDDEN")
+    monkeypatch.setattr(auth, "_now", lambda: data["expires_at"] + 1)
+    rejected(lambda: auth.authenticate_token(data["access_token"]), 401, "IDENTITY_REQUIRED")
+    renewed = client.post(path, headers=headers).json()
+    assert renewed["save_id"] == data["save_id"] and renewed["access_token"] != data["access_token"]
+    assert auth.authenticate_token(renewed["access_token"]).player_id == principal.player_id
+    auth.revoke_token(principal.credential_id)
+    assert client.post(path, headers=headers).status_code == 401
+
+
+def test_guest_admission_and_provider_caps(access, monkeypatch):
+    monkeypatch.setenv("AESIR_SCOPE_GUEST_ENABLED", "true")
+    monkeypatch.setenv("AESIR_SCOPE_GUEST_REGISTRATIONS_PER_IP_HOUR", "1")
+    monkeypatch.setenv("AESIR_SCOPE_UPSTREAM_QUOTA_PER_DAY", "20")
+    monkeypatch.setenv("AESIR_SCOPE_GUEST_UPSTREAM_PER_DAY", "2")
+    monkeypatch.setenv("AESIR_SCOPE_GUEST_TOTAL_UPSTREAM_PER_DAY", "2")
+    a = auth.bootstrap_guest(b"a"*32, "ip1")
+    rejected(lambda: auth.bootstrap_guest(b"b"*32, "ip1"), 429, "REQUEST_QUOTA_EXCEEDED")
+    assert auth.bootstrap_guest(b"a"*32, "ip1") == a
+    b = auth.bootstrap_guest(b"b"*32, "ip2")
+    with auth.use_principal(auth.authenticate_token(a["access_token"])):
+        for _ in range(2):
+            auth.reserve_upstream_quota()
+        rejected(auth.reserve_upstream_quota, 429, "UPSTREAM_QUOTA_EXCEEDED")
+    with auth.use_principal(auth.authenticate_token(b["access_token"])):
+        with pytest.raises(ScopeError) as exc:
+            auth.reserve_upstream_quota()
+        assert exc.value.status_code == 429
+    with auth.use_principal(access.player().principal):
+        assert auth.reserve_upstream_quota()["limit"] == 20
+
+
+def test_guest_context_on_fresh_device_and_server_switch(access, monkeypatch):
+    monkeypatch.setenv("AESIR_SCOPE_GUEST_ENABLED", "true")
+    client = TestClient(app)
+    first, second = [auth.bootstrap_guest(bytes([i])*32, "local") for i in (1, 2)]
+    url = "/v1/scoped/context"
+    headers = {"Authorization": "Bearer " + first["access_token"]}
+    query = {"companion_id": "companion.alice", "save_id": first["save_id"]}
+    reply = client.get(url, params=query, headers=headers)
+    assert reply.status_code == 200
+    assert reply.json()["scope"]["player_id"] == first["player_id"]
+    query["save_id"] = second["save_id"]
+    assert client.get(url, params=query, headers=headers).status_code == 403
+    monkeypatch.setenv("AESIR_SCOPE_GUEST_ENABLED", "false")
+    rejected(lambda: auth.authenticate_token(first["access_token"]), 401, "IDENTITY_REQUIRED")
+    ordinary = access.player()
+    assert auth.authenticate_token(ordinary.token).player_id == ordinary.player_id
