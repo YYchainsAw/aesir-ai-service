@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "aesir-ai-service"
 version = "0.1.0"
 description = "Local companion dialogue and tactical-command service for Aesir Combat Prototype"
 requires-python = ">=3.12"
+license = "LicenseRef-Aesir-NC-1.0"
+license-files = ["LICENSE"]
 
 [tool.setuptools.packages.find]
 include = ["app*", "rl*", "scripts*"]

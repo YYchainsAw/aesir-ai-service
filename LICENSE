@@ -1,0 +1,122 @@
+Aesir 非商业源码许可协议 1.0
+Aesir Noncommercial Source License 1.0
+LicenseRef-Aesir-NC-1.0
+
+版权所有 © 2026 YYchainsAw 及各自的权利人
+Copyright © 2026 YYchainsAw and the respective rights holders
+
+中文正文
+
+1. 适用范围
+
+本许可适用于随本许可提供的原创程序代码、脚本、测试和配置文件，仅限
+YYchainsAw 有权许可或相应权利人已明确按本许可授权的部分，下称“软件”。
+软件的全部或部分以源码、修改版或编译形式提供时，本许可均适用。
+
+第三方代码和依赖、引擎及其示例、单独许可的内容、游戏和美术资产、
+音频、数据集、模型权重、项目文档和商标不在授权范围内。各自的权利
+声明和许可继续有效。本许可不授予任何人访问托管服务或获取凭据的权利。
+
+2. 非商业授权
+
+在遵守本许可的条件下，你在全球范围内获得非独占、免许可费的权利，
+可为非商业目的使用、复制、研究、修改和分发软件。非商业指该使用并非
+主要为了取得商业利益或金钱报酬。出售软件、将其集成到商业产品或以其
+提供收费服务均须另行取得相应权利人的书面授权。
+
+3. Anthropic 模型用途限制
+
+即使目的为非商业，Anthropic 及其控制的实体也不得使用软件训练、微调、
+评测或改进任何机器学习模型，包括 Claude。任何人均不得代表上述实体、
+受其委托或为其实施这些活动，也不得明知材料将用于上述目的而向其提供
+软件或从软件提取的训练或评测材料。本条同样适用于经第三方或中间数据集
+实施的上述用途。
+
+个人可以使用 Claude、Claude Code 或 Claude API 辅助本许可允许的非商业
+开发，包括阅读、调试、审查和修改代码。仅为响应这类请求而进行的必要
+处理和推理是允许的。使用付费工具本身不会使项目变成商业使用。本段
+不授权 Anthropic 将输入或输出中的软件另用于训练、评测或改进模型。
+
+4. 再分发
+
+分发软件或包含软件的修改版时，须随附本许可全文，保留原有版权、
+署名和许可声明，并明确标注所作修改。对于其中受本许可约束的部分，
+接收者须享有相同权利并遵守相同限制。不得以其他条款取消这些限制。
+可将许可和声明随二进制文件一同提供。
+
+5. 其他权利与责任
+
+未明确授予的权利由各权利人保留。本许可不限制适用法律允许无需授权
+的行为，也不改变通过其他途径已独立获得的权利。违反本许可时，本许可
+授予违规者的权利自动终止。遵守本许可的下游接收者的权利不受影响。
+
+在适用法律允许的最大范围内，软件按现状提供，无明示或默示担保，
+包括适销性、特定用途适用性及不侵权担保。权利人对使用软件或无法
+使用软件所造成的损失不承担责任。
+
+下附英文译文。如两种文本含义不一致，以中文正文为准。
+
+English translation
+
+1. Scope
+
+This license covers original program code, scripts, tests and configuration
+files distributed with it, only to the extent that YYchainsAw has authority
+to license them or their respective rights holders have expressly offered
+them under this license. These portions are the "Software". This license
+covers the Software in whole or in part, in source, modified or compiled form.
+
+Third-party code and dependencies, engines and their examples, separately
+licensed materials, game and art assets, audio, datasets, model weights,
+project documentation and trademarks are excluded. Their respective notices
+and terms remain in effect. This license grants no access to hosted services
+or credentials.
+
+2. Noncommercial grant
+
+Subject to these terms, you receive a worldwide, nonexclusive, royalty-free
+license to use, copy, study, modify and distribute the Software for
+noncommercial purposes. Noncommercial means the use is not primarily directed
+toward commercial advantage or monetary compensation. Selling the Software,
+integrating it into a commercial product or providing a paid service using
+it requires separate written permission from the relevant rights holders.
+
+3. Anthropic model use restriction
+
+Even for noncommercial purposes, Anthropic and entities it controls may not
+use the Software to train, fine-tune, evaluate or improve any machine learning
+model, including Claude. No one may carry out these activities on their
+behalf, at their direction or for them, or knowingly supply them with the
+Software or training or evaluation materials extracted from it for those
+purposes. This restriction also applies through intermediaries and datasets.
+
+Individuals may use Claude, Claude Code or the Claude API for noncommercial
+development permitted here, including reading, debugging, reviewing and
+modifying code. Processing and inference necessary solely to respond to such
+requests are permitted. Paying for a tool does not by itself make a project
+commercial. This paragraph gives Anthropic no permission to reuse Software
+in inputs or outputs for training, evaluation or model improvement.
+
+4. Redistribution
+
+When distributing the Software or modifications containing it, include this
+license in full, preserve copyright, attribution and license notices, and
+clearly identify your changes. Recipients must receive the same rights and
+remain subject to the same restrictions for the covered portions. You may
+not remove these restrictions through other terms. You may supply the
+license and notices alongside binaries.
+
+5. Other rights and liability
+
+The respective rights holders reserve all rights not expressly granted.
+This license does not limit acts that applicable law permits without
+authorization or change rights independently obtained elsewhere. A violation
+automatically terminates the violator's rights under this license. Compliant
+downstream recipients retain their rights.
+
+To the fullest extent permitted by applicable law, the Software is provided
+as is, without express or implied warranties, including merchantability,
+fitness for a particular purpose or noninfringement. The rights holders are
+not liable for losses arising from use of or inability to use the Software.
+
+The Chinese text governs in case of a discrepancy.
