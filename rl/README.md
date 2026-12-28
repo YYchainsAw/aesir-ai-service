@@ -12,14 +12,14 @@
 
 该命令只读取文件、SHA-256、ZIP 中有限大小的 JSON 元数据与已安装分发版本，不导入训练依赖、不反序列化模型、不训练、不启动推理服务。输出 `data/runtime/boss-delivery/inventory.json`；`materials_state=blocked` 是材料/依赖缺失，`present_but_not_runtime_verified` 也不是运行通过。
 
-独立 Boss HTTP 推理所需分发版本见 [requirements-boss-inference.txt](../requirements-boss-inference.txt)；它不包含 NPC、ASR、SQL/Redis 或 TensorBoard。训练继续使用 `requirements-rl.txt`。
+独立 Boss HTTP 推理所需分发版本见 [requirements/boss-inference.txt](../requirements/boss-inference.txt)；它不包含 NPC、ASR、SQL/Redis 或 TensorBoard。训练继续使用 `requirements/rl.txt`。
 
 ## 运行入口
 
 以下命令在仓库根目录执行。安装 RL 依赖后，可运行规则基线评估；`--episodes` 是每种玩家画像的局数，三种画像各 20 局即总计 60 局。
 
 ```powershell
-.\.venv\Scripts\python -m pip install -r requirements-rl.txt
+.\.venv\Scripts\python -m pip install -r requirements/rl.txt
 .\.venv\Scripts\python scripts\rl\boss\eval.py --episodes 20 --seed 0 --json
 ```
 

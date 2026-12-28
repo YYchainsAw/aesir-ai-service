@@ -14,12 +14,12 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-开发测试另外安装requirements-dev.txt；需要真实本机语音才安装requirements-ml.txt。版本以这些清单为准，不在本页重复维护依赖版本表。
+开发测试另外安装requirements/dev.txt；需要真实本机语音才安装requirements/ml.txt。版本以这些清单为准，不在本页重复维护依赖版本表。
 
 ```powershell
-.\.venv\Scripts\python -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python -m pip install -r requirements/dev.txt
 # 按需：真实语音识别
-.\.venv\Scripts\python -m pip install -r requirements-ml.txt
+.\.venv\Scripts\python -m pip install -r requirements/ml.txt
 ```
 
 如果要激活环境，可用`.\.venv\Scripts\Activate.ps1`；受当前进程执行策略限制时可不激活，继续使用上述解释器绝对入口。默认rule解析、mock对话和mock语音不要求LLM密钥；mock语音文本默认空，演示需显式设置AESIR_ASR_MOCK_TEXT。

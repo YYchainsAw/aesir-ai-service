@@ -88,7 +88,8 @@ aesir-ai-service/
 ├─ tests/                      自动化测试
 ├─ docs/                       指南、协议、计划、设计与历史证据
 ├─ deploy/                     systemd / Nginx / 环境模板
-└─ requirements*.txt            按用途划分的依赖清单
+├─ requirements/               开发、语音、Boss 依赖与 Linux 版本约束
+└─ requirements.txt            艾莉服务核心依赖
 ```
 
 ### 不读代码也能处理哪些事情
@@ -107,11 +108,11 @@ aesir-ai-service/
 | 文件 | 用途 |
 | --- | --- |
 | `requirements.txt` | NPC 核心服务 |
-| `requirements-dev.txt` | 开发测试，包含核心依赖 |
-| `requirements-ml.txt` | 真实语音识别的可选依赖 |
-| `requirements-rl.txt` | Boss 训练等 RL 工作 |
-| `requirements-boss-inference.txt` | 独立 Boss HTTP 推理所需依赖清单 |
-| `requirements-sql-linux-py312.lock` | 既有 Linux Python 3.12 验证环境的约束文件，不是所有平台通用安装包 |
+| `requirements/dev.txt` | 开发测试，包含核心依赖 |
+| `requirements/ml.txt` | 真实语音识别的可选依赖 |
+| `requirements/rl.txt` | Boss 训练等 RL 工作 |
+| `requirements/boss-inference.txt` | 独立 Boss HTTP 推理所需依赖清单 |
+| `requirements/sql-linux-py312.lock` | 既有 Linux Python 3.12 验证环境的约束文件，不是所有平台通用安装包 |
 
 `.venv/` 是本机解释器和依赖，`.env` 是私有配置，`.git/` 是版本历史。它们与业务源码不是一回事；不要复制他人的 `.env` 充当正式配置。
 
@@ -611,7 +612,7 @@ Boss 暂时先了解契约、清点和启动拒绝行为，不安排新训练。
 | 本地 Boss 与队友云端路线 | [六步方案](../planning/_02_delivery_plan.md)、[能力部署分工](../planning/_07_capability_placement_plan.md) |
 | Boss 模型、启动校验与研究边界 | [RL 说明](../../rl/README.md) |
 | 正式发布与交接包 | [部署指南](_07_deployment_guide.md)、[发布模板](../../deploy/README.md)、`scripts/export_ue_handoff.py` |
-| 实测与变更历史 | [验证记录](../records/_01_verification_records.md)、[CHANGELOG](../../CHANGELOG.md) |
+| 实测与变更历史 | [验证记录](../records/_01_verification_records.md)、[CHANGELOG](../CHANGELOG.md) |
 
 部分旧指南有较早日期，且未逐段改写；本轮文档清理已修正 getting-started 的 ASR 旧描述并移除三份过时交接/阶段草案，详见[冗余审查报告](../design/_01_architecture_review.md)。todo 的 #54 表格与后文批准记录仍有历史口径差异。遇到冲突时先看日期、当前路由/schema/配置和对应原始证据；不要仅因文件名包含 draft 就认定没有实现，也不要只凭计划中的“完成”字样跳过验收。
 

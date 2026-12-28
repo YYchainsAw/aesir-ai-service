@@ -7,6 +7,8 @@
 | [队友服务](app/main.py) | `127.0.0.1:8011` | 存档隔离、对话、记忆、关系、战术建议和执行回执 | 本地联调可用 mock，接入 LLM 时另配模型 |
 | [Boss 推理](rl/boss/inference_app.py) | `127.0.0.1:8012` | 根据观测和动作掩码返回战术选择 | 需要匹配的冻结模型与推理依赖，通常由游戏托管 |
 
+核心依赖见 [requirements.txt](requirements.txt)，开发、语音、Boss 依赖与 Linux 版本约束见 [requirements/](requirements/)。项目里程碑见[更新日志](docs/CHANGELOG.md)。
+
 ## 在本机与艾莉对话
 
 下面的配置用于单机开发。使用 Python 3.12，在仓库根目录打开 PowerShell。固定开发身份只应在回环地址使用。示例存档 ID 与游戏仓库的 README 一致。
@@ -15,7 +17,7 @@
 py -3.12 -m venv .venv
 $python = '.\.venv\Scripts\python.exe'
 & $python -m pip install -e .
-& $python -m pip install -r requirements-dev.txt
+& $python -m pip install -r requirements/dev.txt
 
 $env:AESIR_GAME_ID = 'aesir'
 $env:AESIR_COMPANION_BACKEND = 'mock'

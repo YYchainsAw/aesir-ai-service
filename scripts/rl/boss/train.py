@@ -92,7 +92,7 @@ def main() -> None:
     except ImportError as exc:
         raise SystemExit(
             "RL dependencies are missing. Run: "
-            ".venv\\Scripts\\python -m pip install -r requirements-rl.txt"
+            ".venv\\Scripts\\python -m pip install -r requirements/rl.txt"
         ) from exc
 
     if not args.disable_tensorboard:
@@ -101,7 +101,7 @@ def main() -> None:
         except PackageNotFoundError as exc:
             raise SystemExit(
                 "TensorBoard is missing. Run: "
-                ".venv\\Scripts\\python -m pip install -r requirements-rl.txt "
+                ".venv\\Scripts\\python -m pip install -r requirements/rl.txt "
                 "or use --disable-tensorboard only for a smoke test."
             ) from exc
 

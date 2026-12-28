@@ -38,7 +38,7 @@
 ## 第一步：建立可复现的远程开发环境
 
 - 使用 Python 3.12+ 和项目独立 venv，核对 PyCharm 远程解释器、项目根目录与运行工作目录；不替换系统 Python。
-- 按用途安装依赖：先 `requirements.txt` 核心服务及项目本身；运行现有测试时另装 `requirements-dev.txt`。真实 ASR 才安装 `requirements-ml.txt`，RL 训练/本地 Boss 运行使用独立环境与 `requirements-rl.txt`。
+- 按用途安装依赖：先 `requirements.txt` 核心服务及项目本身；运行现有测试时另装 `requirements/dev.txt`。真实 ASR 才安装 `requirements/ml.txt`，RL 训练/本地 Boss 运行使用独立环境与 `requirements/rl.txt`。
 - 记录启动、健康检查、规则/mock 后端与测试入口。区分已有测试的通过、跳过、缺可选依赖和未执行部分，保留提交与解释器版本。
 - 密钥与运行数据不入 Git；开发期先使用本机监听与 SSH 转发完成 UE 联调。生产域名、公开访问及进程守护在第六步验收。
 
