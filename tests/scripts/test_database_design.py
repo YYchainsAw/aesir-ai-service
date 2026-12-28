@@ -5,8 +5,9 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
+from app.persistence.validation import foreign_key_signature as _foreign_key_signature
 from scripts.check_database_design import (
-    DESIGN_ROOT, _foreign_key_signature, check_artifacts,
+    DESIGN_ROOT, check_artifacts,
 )
 
 

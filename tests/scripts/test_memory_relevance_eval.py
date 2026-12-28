@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import pytest
-from scripts.evaluate_memory_relevance import compare, answer_correct, rescore
+from scripts.evaluation.evaluate_memory_relevance import compare, answer_correct, rescore
 
 
 def fixture():

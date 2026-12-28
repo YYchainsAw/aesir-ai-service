@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from scripts import verify_sql_recovery as probe
+from scripts.verification import verify_sql_recovery as probe
 
 
 def test_bridge_requires_durable_player_replies_and_a_new_binding():

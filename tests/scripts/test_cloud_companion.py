@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from scripts import verify_cloud_companion as probe
+from scripts.verification import verify_cloud_companion as probe
 
 
 def scope():
