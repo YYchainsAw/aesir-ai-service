@@ -3,6 +3,7 @@ import hashlib
 import re
 import json
 from dataclasses import dataclass
+from threading import BoundedSemaphore
 from uuid import UUID, uuid4
 from typing import Literal
 
@@ -16,7 +17,7 @@ from app.scoped.context import RequestScope, safe_segment, use_scope
 from app.scoped.directives import registry
 from app.scoped.errors import PreGenerationError, ScopeError
 from app.scoped.identity import Principal, get_principal, require_permission, resolve_npc_scope
-from app.persistence.auth import use_principal, validate_principal, reserve_request_quota
+from app.persistence.auth import use_principal, validate_principal, reserve_request_quota, reserve_guest_asr_quota
 from app.persistence.database import database_enabled, read_document, write_document, state_version
 from app.persistence.uow import use_unit_of_work
 from app.persistence.journal import (get_durable_request_store, get_durable_event_store, stage_active_result, stage_cancel_target)
@@ -36,7 +37,7 @@ from app.schemas.scoped import (
     ScopedContextResponse, ScopedControlResponse, ScopedAgentResponse,
     ScopedChatResponse, ScopedVoiceChatResponse, ScopedWorldEventResponse, ScopedExecutionResponse, ScopedResetResponse, ScopedConsoleStateResponse, ScopedMemoryViewResponse,
 )
-from app.services.transcribers.base import AudioValidationError, TranscriptionError
+from app.services.transcribers.base import AudioValidationError, TranscriptionError, validate_pcm_wav
 from app.services.transcribers.factory import get_transcriber
 
 router = APIRouter(prefix="/v1/scoped", tags=["scoped-v0.4"])
@@ -382,44 +383,51 @@ class _VoiceUpload:
 
 def _voice_upload(
     audio: UploadFile = File(..., description="WAV/PCM audio supplied by the game client"),
-    protocol_version: str = Form(default="0.4"),
+    metadata: str | None = Form(None, max_length=4096),
+    protocol_version: str | None = Form(None),
     request_id: str | None = Form(default=None),
-    save_id: str = Form(...),
-    service_instance_id: str = Form(...),
-    companion_id: str = Form(...),
-    run_id: str = Form(...),
-    run_binding_id: str = Form(...),
-    memory_epoch: str = Form(...),
+    save_id: str | None = Form(None),
+    service_instance_id: str | None = Form(None),
+    companion_id: str | None = Form(None),
+    run_id: str | None = Form(None),
+    run_binding_id: str | None = Form(None),
+    memory_epoch: str | None = Form(None),
     session_id: str | None = Form(default=None),
     encounter_id: str | None = Form(default=None),
-    game_state: str = Form(default="exploration"),
-    timing: str = Form(..., description="JSON encoded TimingInput"),
+    game_state: str | None = Form(None),
+    timing: str | None = Form(None, description="JSON encoded TimingInput"),
     world_context_json: str | None = Form(default=None),
     principal: Principal = Depends(require_permission("npc:use")),
 ) -> _VoiceUpload:
-    if "guest:alice" in principal.permissions:
-        raise ScopeError(403, "PERMISSION_DENIED", "Voice input is unavailable for guests.")
-    if protocol_version != "0.4":
-        raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", "Scoped voice currently supports protocol_version 0.4")
-
-    request_data = {
-        "protocol_version": protocol_version,
-        "request_id": request_id or str(uuid4()),
-        "save_id": save_id,
-        "service_instance_id": service_instance_id,
-        "companion_id": companion_id,
-        "run_id": run_id,
-        "run_binding_id": run_binding_id,
-        "memory_epoch": memory_epoch,
-        "session_id": session_id,
-        "encounter_id": encounter_id,
-        "timing": _parse_form_json(timing, "timing"),
-        "text": "voice_pending",
-        "game_state": game_state,
-        "world_context": _parse_form_json(world_context_json, "world_context") if world_context_json else None,
-    }
+    # V sends a single metadata part. Keep flat form fields for existing clients.
+    guest = "guest:alice" in principal.permissions
+    if guest and get_settings().asr_backend != "faster_whisper":
+        raise ScopeError(403, "PERMISSION_DENIED", "Guest speech requires local ASR.")
+    if metadata is not None:
+        if any(v is not None for v in (protocol_version, request_id, save_id, service_instance_id,
+                companion_id, run_id, run_binding_id, memory_epoch, session_id, encounter_id,
+                game_state, timing, world_context_json)):
+            raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", "Mixed voice request formats")
+        request_data = _parse_form_json(metadata, "metadata")
+        allowed = {"protocol_version", "request_id", "save_id", "service_instance_id", "companion_id",
+                   "run_id", "run_binding_id", "memory_epoch", "session_id", "encounter_id", "timing"}
+        if (not isinstance(request_data, dict) or request_data.keys() - allowed
+                or request_data.get("protocol_version") != "0.4" or not request_data.get("request_id")):
+            raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", "Invalid voice metadata")
+        request_data["text"] = "voice_pending"
+    else:
+        if protocol_version not in (None, "0.4") or timing is None:
+            raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", "Expected scoped v0.4 voice timing")
+        request_data = {
+            "protocol_version": "0.4", "request_id": request_id or str(uuid4()),
+            "save_id": save_id, "service_instance_id": service_instance_id, "companion_id": companion_id,
+            "run_id": run_id, "run_binding_id": run_binding_id, "memory_epoch": memory_epoch,
+            "session_id": session_id, "encounter_id": encounter_id, "timing": _parse_form_json(timing, "timing"),
+            "text": "voice_pending", "game_state": game_state or "exploration",
+            "world_context": _parse_form_json(world_context_json, "world_context") if world_context_json else None,
+        }
     # Bound the read before creating the in-memory Base64 payload for a provider.
-    audio_bytes = _read_audio(audio)
+    audio_bytes = _read_audio(audio, guest=guest)
     request_data["audio_sha256"] = hashlib.sha256(audio_bytes).hexdigest()
     try:
         request = ScopedVoiceChatRequest.model_validate(request_data)
@@ -441,25 +449,44 @@ def transcribe_speech(upload: _VoiceUpload = Depends(_voice_upload)):
 
 @router.post("/companion/chat/voice", response_model=ScopedVoiceChatResponse)
 def voice_chat(upload: _VoiceUpload = Depends(_voice_upload)):
+    if "guest:alice" in upload.principal.permissions:
+        raise ScopeError(403, "PERMISSION_DENIED", "Guests can transcribe only.")
     return _run_voice(upload, transcribe_only=False)
 
 
-def _read_audio(audio: UploadFile) -> bytes:
+def _read_audio(audio: UploadFile, *, guest: bool = False) -> bytes:
     limit = get_settings().asr_max_audio_bytes
+    if guest:
+        limit = min(limit, 44 + 12 * 16000 * 2)
     data = audio.file.read(limit + 1)
     if len(data) > limit:
         raise ScopeError(413, "AUDIO_TOO_LARGE", "Audio exceeds the configured byte limit")
     return data
 
 
-def _transcribe(audio_bytes: bytes, *, reject_mock: bool = False) -> str:
+# One CPU decoder per worker. Do not queue expensive work beyond the UE deadline.
+_local_decoder = BoundedSemaphore(1)
+
+
+def _transcribe(audio_bytes: bytes, *, reject_mock: bool = False, guest=None) -> str:
     from app.services.transcribers.mock import MockASRTranscriber
 
     try:
         backend = get_transcriber()
         if reject_mock and isinstance(backend, MockASRTranscriber):
             raise TranscriptionError("Voice commands require a real ASR backend")
-        text = backend.transcribe(audio_bytes)
+        if get_settings().asr_backend == "faster_whisper":
+            if not _local_decoder.acquire(blocking=False):
+                raise ScopeError(429, "ASR_BUSY", "Local recognizer is busy")
+            try:
+                if guest is not None:
+                    validate_pcm_wav(audio_bytes, max_bytes=384044, max_seconds=12)
+                    reserve_guest_asr_quota(guest)
+                text = backend.transcribe(audio_bytes)
+            finally:
+                _local_decoder.release()
+        else:
+            text = backend.transcribe(audio_bytes)
     except AudioValidationError as error:
         raise ScopeError(error.status_code, error.code, str(error)) from error
     except TranscriptionError as error:
@@ -482,7 +509,8 @@ def _run_voice(upload: _VoiceUpload, *, transcribe_only: bool):
         from app.services.companion.dialogue_service import create_dialogue_reply
 
         # Scope, binding, epoch, quota and idempotency are checked before a paid ASR call.
-        text = _transcribe(audio_bytes)
+        guest = principal if "guest:alice" in principal.permissions else None
+        text = _transcribe(audio_bytes, guest=guest)
         if transcribe_only:
             return {**_base(scope, request.request_id, request.world_context),
                     "transcribed_text": text}

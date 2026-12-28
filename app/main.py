@@ -18,6 +18,10 @@ from app.services.companion.profile_repository import CompanionProfileError
 async def lifespan(_app):
     if database_enabled():
         await run_in_threadpool(lambda: get_database().check_schema())
+    settings = get_settings()
+    if settings.asr_backend == "faster_whisper" and settings.asr_preload:
+        from app.services.transcribers.faster_whisper import preload_model
+        await run_in_threadpool(preload_model)
     yield
 
 

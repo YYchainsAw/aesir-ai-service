@@ -378,7 +378,8 @@ def test_voice_burst_never_substitutes_a_shield(h, monkeypatch):
     assert "VOICE_ACTION_MISMATCH" in result["observability"]["reason_codes"]
 
 
-def test_guest_cannot_use_voice_routes(h, monkeypatch):
+def test_guest_cannot_use_external_voice_routes(h, monkeypatch):
+    monkeypatch.setenv("AESIR_ASR_BACKEND", "volcengine")
     ctx = h.bind()
     command = _voice_step_body(h, ctx)
     chat = _voice_upload(h, ctx)
