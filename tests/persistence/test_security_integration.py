@@ -103,6 +103,84 @@ def test_voice_step_needs_bearer_and_replays_sql_directive(security, monkeypatch
     assert not session_history(security)
 
 
+def test_guest_voice_turn_is_scoped_bounded_and_charged_once(security, monkeypatch):
+    import io
+    import wave
+
+    monkeypatch.setenv("AESIR_SCOPE_GUEST_ENABLED", "true")
+    monkeypatch.setenv("AESIR_SCOPE_GUEST_ASR_PER_MINUTE", "1")
+    monkeypatch.setenv("AESIR_ASR_BACKEND", "faster_whisper")
+    calls = []
+
+    class Recognizer:
+        def transcribe(self, wav):
+            calls.append(len(wav))
+            return "艾莉，跟我来。"
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Recognizer)
+    client = security.client
+    guest = client.post("/v1/scoped/guest/bootstrap",
+                        headers={"Authorization": "AesirInstall " + "ac"*32}).json()
+    client.headers["Authorization"] = "Bearer " + guest["access_token"]
+    params = {"save_id": guest["save_id"], "companion_id": "companion.alice"}
+    context = client.get("/v1/scoped/context", params=params).json()
+    bind = client.post("/v1/scoped/runs/bind", json={
+        "protocol_version": "0.4", "request_id": str(uuid4()), "save_id": guest["save_id"],
+        "service_instance_id": context["service_instance_id"],
+        "expected_control_revision": context["control_revision"], "expected_run_id": context["run_id"],
+        "run_id": str(uuid4()),
+    })
+    assert bind.status_code == 200, bind.text
+    context = client.get("/v1/scoped/context", params=params).json()
+    timing = dict(capture_age_ms=0, request_age_ms=0, max_snapshot_age_ms=20000, max_request_age_ms=20000)
+    data = payload(SimpleNamespace(context=context, player=SimpleNamespace(save_id=guest["save_id"])),
+                   timing=timing)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(b"\x10\x03" * 8000)
+    audio = buffer.getvalue()
+
+    def post(raw=audio, **changes):
+        return client.post("/v1/scoped/speech/transcribe", data={"metadata": json.dumps(data | changes)},
+                           files={"audio": ("voice.wav", raw, "audio/wav")})
+
+    assert post(save_id=str(security.player.save_id)).status_code == 403
+    assert post(companion_id="companion.bruno").status_code == 403
+    assert post(run_binding_id=str(uuid4())).status_code == 409
+    assert post(b"bad", request_id=str(uuid4())).status_code == 422
+    assert post(bytes(384045)).status_code == 413
+    assert post(audio_sha256="a"*64).status_code == 422
+    assert post(text="forged").status_code == 422
+    assert post(protocol_version="0.5").status_code == 422
+    with monkeypatch.context() as external:
+        external.setenv("AESIR_ASR_BACKEND", "volcengine")
+        assert post().status_code == 403
+    from app.api.v1.scoped import _local_decoder
+    with _local_decoder:
+        busy = post(request_id=str(uuid4()))
+        assert busy.status_code == 429
+        assert busy.json()["detail"]["code"] == "ASR_BUSY"
+    assert calls == []
+    first = post()
+    assert first.status_code == 200, first.text
+    assert first.json()["transcribed_text"] == "艾莉，跟我来。"
+    assert first.json()["scope"]["player_id"] == guest["player_id"]
+    assert post().json() == first.json()
+    assert post(audio[:-1] + b"\x01").status_code == 409
+    assert post(request_id=str(uuid4())).status_code == 429
+    assert calls == [len(audio)]
+
+    # A local turn must not consume the guest's daily LLM allowance.
+    with auth.use_principal(auth.authenticate_token(guest["access_token"])):
+        assert auth.reserve_upstream_quota()["used"] == 1
+    old = client.post("/v1/scoped/companion/chat/voice",
+                      data=data | dict(timing=json.dumps(timing), request_id=str(uuid4())),
+                      files={"audio": ("voice.wav", audio, "audio/wav")})
+    assert old.status_code == 403, old.text
+    assert calls == [len(audio)]
+
+
 def test_voice_failure_is_durably_replayed_without_second_asr_call(security, monkeypatch):
     from app.services.transcribers.base import TranscriptionError
 

@@ -42,6 +42,14 @@ def _simplifier():
     return OpenCC("t2s")
 
 
+def preload_model():
+    """Load the offline decoder and voice activity detector before accepting turns."""
+    from faster_whisper.vad import get_vad_model
+
+    _load_model()
+    get_vad_model()
+
+
 class FasterWhisperTranscriber(ASRBackend):
     """把音频 bytes 转写为文本。空音频直接返回空串，不触发模型加载。"""
 

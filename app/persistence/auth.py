@@ -310,6 +310,14 @@ def reserve_request_quota(principal, game_id=None):
                     getattr(get_settings(), "scope_request_quota_per_minute", 120))
 
 
+def reserve_guest_asr_quota(principal):
+    """Local CPU allowance is separate from the paid LLM quota."""
+    validate_principal(principal, current_scope())
+    if principal.credential_id is not None and _GUEST_ROLE in principal.permissions:
+        _reserve(principal.game_id, principal.player_id, "guest_asr", 60,
+                 get_settings().scope_guest_asr_per_minute)
+
+
 def reserve_upstream_quota(scope=None):
     principal = current_principal()
     if principal is None or principal.credential_id is None:

@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     scope_guest_enabled: bool = False
     scope_guest_registrations_per_ip_hour: int = Field(default=8, ge=1)
     scope_guest_registrations_per_day: int = Field(default=100, ge=1)
+    scope_guest_asr_per_minute: int = Field(default=6, ge=1)
     scope_guest_upstream_per_day: int = Field(default=30, ge=1)
     scope_guest_total_upstream_per_day: int = Field(default=500, ge=1)
     scope_request_quota_per_minute: int = Field(default=120, ge=1)
@@ -94,6 +95,7 @@ class Settings(BaseSettings):
 
     # -- ASR ----------------------------------------------------------------
     asr_mock_text: str = ""                      # mock 转写固定文本；空 = 没转出命令
+    asr_preload: bool = False
     asr_model: str = "small"                     # 8GB 显存够用、中文准确、延迟低
     asr_device: str = "auto"                     # auto：有 CUDA 用 GPU，否则 CPU
     asr_compute_type: str = "int8_float16"       # CUDA 加速；CPU 自动退化 int8
