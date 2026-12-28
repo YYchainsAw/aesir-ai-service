@@ -179,6 +179,20 @@ class ScopedAgentRequest(_RealtimeRequest):
         return self
 
 
+class ScopedVoiceAgentRequest(_RealtimeRequest):
+    """Server builds the audio identity. Clients cannot supply command text."""
+
+    world_context: ScopedWorldContext
+    audio_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def _context(self) -> "ScopedVoiceAgentRequest":
+        self._check_world(self.world_context)
+        if (self.encounter_id is not None) != (self.world_context.scene == "combat"):
+            raise ValueError("Only combat commands require an encounter")
+        return self
+
+
 class ScopedChatRequest(_RealtimeRequest):
     # 同上：仅 chat/agent-step 接受 v0.5 异步 opt-in。
     protocol_version: Literal["0.4", "0.5"] = "0.4"
@@ -360,6 +374,11 @@ class ScopedChatResponse(ScopedResponseBase):
     relationship_delta: int = 0
     persona_revision: str = ""
     memory_layers: dict[str, int] = Field(default_factory=dict)
+
+
+class ScopedTranscriptionResponse(ScopedResponseBase):
+    timing: ScopedTimingResponse
+    transcribed_text: str = Field(min_length=1, max_length=500)
 
 
 class ScopedVoiceChatResponse(ScopedChatResponse):

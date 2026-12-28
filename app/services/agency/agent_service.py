@@ -301,7 +301,7 @@ def _autonomous_step(request: AgentStepRequest) -> AgentStepResponse:
     )
 
 
-def agent_step(request: AgentStepRequest) -> AgentStepResponse:
+def agent_step(request: AgentStepRequest, *, voice_command: bool = False) -> AgentStepResponse:
     # S4/T029：自主行为主入口属完整链路，L0 游戏显式拒绝（不产生越界下发）。
     require_l3(FEATURE_AGENT_STEP)
     try:
@@ -318,7 +318,13 @@ def agent_step(request: AgentStepRequest) -> AgentStepResponse:
         scene=request.world_context.scene,
         last_seen=request.world_context.captured_at,
     )
-    response = _dispatch_step(request)
+    response = _voice_command_step(request) if voice_command else _dispatch_step(request)
+    if voice_command and response.directive and response.directive.presentation:
+        # Default persona greetings are misleading when the user issued an order.
+        lines = {"follow": "好，我跟着你。", "wait": "好，我在这里等你。",
+                 "basic_attack": "收到，瞄准目标。", "burst": "收到，准备施放爆裂魔法。"}
+        presentation = response.directive.presentation
+        presentation.reply_text = lines.get(response.directive.action_type, presentation.reply_text)
     # T38：决策埋点（SC-005 行为类型分布 / SC-006 相邻重复率 / SC-013 可解释
     # 覆盖率）。主汇合点一次覆盖心跳自主步、文本指令步与空响应全部分支；
     # record_agent_step 内部已全量静默，此处不再包 try。
@@ -400,6 +406,48 @@ def _intent_observability(
         # source=rule_fallback 表示 LLM 解析失败已回退规则，本轮即降级。
         degraded=_degraded_flag(reason_codes, extra=(source == "rule_fallback")),
     )
+
+
+def _voice_command_step(request: AgentStepRequest) -> AgentStepResponse:
+    """No chat fallback or fuzzy matching on the push-to-command route."""
+    from app.services.tactical.voice_commands import parse_voice_command
+
+    ctx = request.world_context
+    intent = parse_voice_command(request.text or "", request.companion_id)
+    combat = ctx.combat
+    if intent is None:
+        reason, message = "VOICE_COMMAND_UNCLEAR", "没听清指令，请再说一次。"
+    elif (ctx.cutscene_playing or ctx.companion.is_casting or ctx.player.is_downed
+          or ctx.player.hp_percent <= 0 or ctx.companion.hp_percent <= 0):
+        reason, message = "VOICE_ACTOR_UNAVAILABLE", "现在无法行动。"
+    elif intent.intent_id in {"follow_player", "wait_here"}:
+        if ctx.scene == "exploration" and ctx.player.id == "party.player":
+            return _non_combat_command_step(request, intent, "rule")
+        reason, message = "VOICE_SCENE_MISMATCH", "请在探索时下达跟随或等待指令。"
+    elif combat is None:
+        reason, message = "COMBAT_CONTEXT_MISSING", "现在没有战斗目标。"
+    elif (combat.boss.id != "encounter.primary_hostile" or combat.boss.hp_percent <= 0
+          or combat.player.is_downed or combat.player.hp_percent <= 0 or combat.companion.hp_percent <= 0):
+        reason, message = "NO_VALID_TARGET", "现在无法执行攻击。"
+    else:
+        # Relationship policies can substitute a shield for a low-MP burst.
+        # Voice orders must match the exact ability and target accepted by UE.
+        response = _combat_command_step(request, intent, "rule")
+        directive = response.directive
+        if directive is None:
+            return response
+        allowed = {
+            "basic_attack_hostile": ("basic_attack", "ability.alice.basic_attack"),
+            "burst_boss": ("burst", "ability.alice.explosion"),
+        }
+        pair = (directive.action_type, directive.payload.get("ability_id"))
+        if pair == allowed.get(intent.intent_id) and directive.payload.get("target_id") == intent.target_id:
+            return response
+        reason, message = "VOICE_ACTION_MISMATCH", "现在无法使用指定的技能。"
+
+    result = _empty_response(request, [reason])
+    result.reply_text = message
+    return result
 
 
 def _command_step(request: AgentStepRequest) -> AgentStepResponse:

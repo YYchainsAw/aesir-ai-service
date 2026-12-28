@@ -1,0 +1,70 @@
+{
+  "protocol_version": "0.4",
+  "request_id": "10000000-0000-4000-8000-000000000002",
+  "save_id": "22222222-2222-4222-8222-222222222222",
+  "run_id": "33333333-3333-4333-8333-333333333333",
+  "service_instance_id": "44444444-4444-4444-8444-444444444444",
+  "run_binding_id": "55555555-5555-4555-8555-555555555555",
+  "memory_epoch": "66666666-6666-4666-8666-666666666666",
+  "companion_id": "companion.alice",
+  "timing": {
+    "capture_age_ms": 20,
+    "request_age_ms": 0,
+    "max_snapshot_age_ms": 8000,
+    "max_request_age_ms": 8000
+  },
+  "world_context": {
+    "snapshot_id": "88888888-8888-4888-8888-888888888888",
+    "captured_at": "2026-10-21T12:00:00Z",
+    "scene": "combat",
+    "world_time": {
+      "game_clock": "12:00",
+      "time_of_day": "noon",
+      "weather": "clear"
+    },
+    "player": {
+      "id": "party.player",
+      "hp_percent": 100,
+      "is_downed": false
+    },
+    "companion": {
+      "id": "companion.alice",
+      "hp_percent": 83,
+      "mp_percent": 72,
+      "current_behavior": "follow",
+      "is_casting": false
+    },
+    "combat": {
+      "encounter_id": "99999999-9999-4999-8999-999999999999",
+      "snapshot_id": "88888888-8888-4888-8888-888888888888",
+      "captured_at": "2026-10-21T12:00:00Z",
+      "mode": "combat",
+      "player": {
+        "id": "party.player",
+        "hp_percent": 100.0,
+        "is_downed": false,
+        "distance_to_boss_m": 4.5
+      },
+      "companion": {
+        "id": "companion.alice",
+        "hp_percent": 83.0,
+        "mp_percent": 72.0,
+        "current_behavior": "ranged_attack",
+        "ability_states": {
+          "ability.alice.basic_attack": "ready",
+          "ability.alice.explosion": "ready"
+        }
+      },
+      "boss": {
+        "id": "encounter.primary_hostile",
+        "hp_percent": 42.0,
+        "stun_percent": 0.0,
+        "state_tags": [],
+        "stunned_remaining_seconds": null,
+        "phase": 2,
+        "is_enraged": false
+      }
+    }
+  },
+  "encounter_id": "99999999-9999-4999-8999-999999999999"
+}

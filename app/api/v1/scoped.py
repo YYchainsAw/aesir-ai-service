@@ -31,8 +31,8 @@ from app.scoped.requests import get_coordinator, final_commit
 from app.scoped.trace import request_trace
 from app.schemas.loop import ScopedCancelRequest, ScopedCancelResponse, ScopedRequestStatusResponse, ScopedDirectiveStateResponse
 from app.schemas.scoped import (
-    BindRunRequest, EndRunRequest, EncounterControlRequest, ScopedAgentRequest,
-    ScopedChatRequest, ScopedVoiceChatRequest, ScopedWorldEventRequest, ScopedExecutionRequest, ScopedResetRequest,
+    BindRunRequest, EndRunRequest, EncounterControlRequest, ScopedAgentRequest, ScopedVoiceAgentRequest,
+    ScopedChatRequest, ScopedVoiceChatRequest, ScopedTranscriptionResponse, ScopedWorldEventRequest, ScopedExecutionRequest, ScopedResetRequest,
     ScopedContextResponse, ScopedControlResponse, ScopedAgentResponse,
     ScopedChatResponse, ScopedVoiceChatResponse, ScopedWorldEventResponse, ScopedExecutionResponse, ScopedResetResponse, ScopedConsoleStateResponse, ScopedMemoryViewResponse,
 )
@@ -146,7 +146,7 @@ def _execute(request, principal, operation, action):
         def invoke():
             reserve_request_quota(principal, scope.npc.game_id)
             if operation in {"chat", "agent-step"}:
-                serial = operation == "chat" or request.text is not None
+                serial = operation == "chat" or isinstance(request, ScopedVoiceAgentRequest) or request.text is not None
                 return get_coordinator().execute(
                     scope, operation, request.request_id, business, serial=serial,
                     budget=current_budget(), validate=validate,
@@ -303,23 +303,57 @@ def control_encounter(request: EncounterControlRequest, principal: Principal = D
 @router.post("/agent/step", response_model=ScopedAgentResponse)
 def agent_step(request: ScopedAgentRequest, principal: Principal = Depends(require_permission("npc:use")),
                x_aesir_dialogue_presentation: str | None = Header(default=None)):
+    return _execute(request, principal, "agent-step",
+                    lambda scope: _agent_result(scope, request, request.text, x_aesir_dialogue_presentation == "1"))
+
+
+def _agent_result(scope, request, text, include_presentation=False):
     from app.services.agency.agent_service import agent_step as legacy_step
     from app.schemas.agent_step import AgentStepRequest
 
+    legacy = AgentStepRequest(request_id=request.request_id, companion_id=request.companion_id,
+                              world_context=request.world_context, text=text,
+                              session_id=str(request.session_id))
+    if isinstance(request, ScopedVoiceAgentRequest):
+        result = legacy_step(legacy, voice_command=True)
+    else:
+        result = legacy_step(legacy)
+    output = result.model_dump(mode="json", exclude={"protocol_version", "companion_id"})
+    if include_presentation and result.presentation is not None:
+        output["presentation"] = result.presentation.model_dump(mode="json")
+    directive = _directive(scope, request, output.pop("directive"))
+    return {**output, **_base(scope, request.request_id, request.world_context), "directive": directive}
+
+
+@router.post("/agent/step/voice", response_model=ScopedAgentResponse)
+def voice_agent_step(
+    metadata: str = Form(..., description="UTF-8 JSON: v0.4 agent/step body without text"),
+    audio: UploadFile = File(..., description="16 kHz mono PCM16 WAV"),
+    principal: Principal = Depends(require_permission("npc:use")),
+):
+    """Turn one recorded command into a standard UE agent response, without a chat turn."""
+    from pydantic import ValidationError
+
+    if "guest:alice" in principal.permissions:
+        raise ScopeError(403, "PERMISSION_DENIED", "Voice input is unavailable for guests.")
+    audio_bytes = _read_audio(audio)
+    fields = _parse_form_json(metadata, "metadata")
+    if not isinstance(fields, dict) or "audio_sha256" in fields:
+        raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", "Invalid voice command metadata")
+    try:
+        request = ScopedVoiceAgentRequest.model_validate({
+            **fields, "audio_sha256": hashlib.sha256(audio_bytes).hexdigest(),
+        })
+    except ValidationError as error:
+        raise ScopeError(422, "INVALID_SCOPE_OR_TIMING", "Invalid voice command metadata") from error
+
     def run(scope):
-        legacy = AgentStepRequest(request_id=request.request_id, companion_id=request.companion_id,
-                                  world_context=request.world_context, text=request.text,
-                                  session_id=str(request.session_id))
-        step = legacy_step(legacy)
-        output = step.model_dump(mode="json")
-        # Older UE builds reject additional top-level keys. Store the negotiated
-        # result with the request so retries and status polls replay the same reply.
-        if x_aesir_dialogue_presentation == "1" and step.presentation is not None:
-            output["presentation"] = step.presentation.model_dump(mode="json")
-        directive = _directive(scope, request, output.pop("directive"))
-        output.pop("protocol_version")
-        output.pop("companion_id")
-        return {**output, **_base(scope, request.request_id, request.world_context), "directive": directive}
+        # A fixed test transcript must never authorize gameplay.
+        text = _transcribe(audio_bytes, reject_mock=True)
+        with commit_guard(scope):
+            pass  # The binding or encounter may have changed during recognition.
+        return _agent_result(scope, request, text)
+
     return _execute(request, principal, "agent-step", run)
 
 
@@ -339,8 +373,14 @@ def chat(request: ScopedChatRequest, principal: Principal = Depends(require_perm
     return _execute(request, principal, "chat", run)
 
 
-@router.post("/companion/chat/voice", response_model=ScopedVoiceChatResponse)
-def voice_chat(
+@dataclass(frozen=True)
+class _VoiceUpload:
+    request: ScopedVoiceChatRequest
+    principal: Principal
+    audio: bytes
+
+
+def _voice_upload(
     audio: UploadFile = File(..., description="WAV/PCM audio supplied by the game client"),
     protocol_version: str = Form(default="0.4"),
     request_id: str | None = Form(default=None),
@@ -356,12 +396,7 @@ def voice_chat(
     timing: str = Form(..., description="JSON encoded TimingInput"),
     world_context_json: str | None = Form(default=None),
     principal: Principal = Depends(require_permission("npc:use")),
-):
-    """Scoped voice chat: authenticate and validate scope before invoking ASR.
-
-    The first release keeps voice synchronous (v0.4).  UE can move to text
-    v0.5 after ASR returns; the server does not expose an unscoped voice path.
-    """
+) -> _VoiceUpload:
     if "guest:alice" in principal.permissions:
         raise ScopeError(403, "PERMISSION_DENIED", "Voice input is unavailable for guests.")
     if protocol_version != "0.4":
@@ -384,9 +419,7 @@ def voice_chat(
         "world_context": _parse_form_json(world_context_json, "world_context") if world_context_json else None,
     }
     # Bound the read before creating the in-memory Base64 payload for a provider.
-    audio_bytes = audio.file.read(get_settings().asr_max_audio_bytes + 1)
-    if len(audio_bytes) > get_settings().asr_max_audio_bytes:
-        raise ScopeError(413, "AUDIO_TOO_LARGE", "Audio exceeds the configured byte limit")
+    audio_bytes = _read_audio(audio)
     request_data["audio_sha256"] = hashlib.sha256(audio_bytes).hexdigest()
     try:
         request = ScopedVoiceChatRequest.model_validate(request_data)
@@ -397,20 +430,62 @@ def voice_chat(
     npc = resolve_npc_scope(principal, request.save_id, request.companion_id)
     with use_principal(principal):
         validate_principal(principal, npc)
+    return _VoiceUpload(request, principal, audio_bytes)
+
+
+@router.post("/speech/transcribe", response_model=ScopedTranscriptionResponse)
+def transcribe_speech(upload: _VoiceUpload = Depends(_voice_upload)):
+    """Return the transcript for review before a separate agent/step request."""
+    return _run_voice(upload, transcribe_only=True)
+
+
+@router.post("/companion/chat/voice", response_model=ScopedVoiceChatResponse)
+def voice_chat(upload: _VoiceUpload = Depends(_voice_upload)):
+    return _run_voice(upload, transcribe_only=False)
+
+
+def _read_audio(audio: UploadFile) -> bytes:
+    limit = get_settings().asr_max_audio_bytes
+    data = audio.file.read(limit + 1)
+    if len(data) > limit:
+        raise ScopeError(413, "AUDIO_TOO_LARGE", "Audio exceeds the configured byte limit")
+    return data
+
+
+def _transcribe(audio_bytes: bytes, *, reject_mock: bool = False) -> str:
+    from app.services.transcribers.mock import MockASRTranscriber
+
+    try:
+        backend = get_transcriber()
+        if reject_mock and isinstance(backend, MockASRTranscriber):
+            raise TranscriptionError("Voice commands require a real ASR backend")
+        text = backend.transcribe(audio_bytes)
+    except AudioValidationError as error:
+        raise ScopeError(error.status_code, error.code, str(error)) from error
+    except TranscriptionError as error:
+        raise PreGenerationError(502, "ASR_UNAVAILABLE", "Speech transcription is unavailable") from error
+    if not text.strip():
+        raise ScopeError(422, "ASR_EMPTY", "No speech content was recognized")
+    if len(text) > 500:
+        raise ScopeError(422, "ASR_TEXT_TOO_LONG", "Please send a shorter recording")
+    return text
+
+
+def _run_voice(upload: _VoiceUpload, *, transcribe_only: bool):
+    request, principal, audio_bytes = upload.request, upload.principal, upload.audio
+    if transcribe_only:
+        # Share chat quotas and scheduling, but never replay a chat as a transcript.
+        request = request.model_copy(update={"text": "transcribe_only"})
 
     def run(scope):
         from app.schemas.companion_dialogue import CompanionDialogueRequest
         from app.services.companion.dialogue_service import create_dialogue_reply
 
         # Scope, binding, epoch, quota and idempotency are checked before a paid ASR call.
-        try:
-            text = get_transcriber().transcribe(audio_bytes)
-        except AudioValidationError as error:
-            raise ScopeError(error.status_code, error.code, str(error)) from error
-        except TranscriptionError as error:
-            raise PreGenerationError(502, "ASR_UNAVAILABLE", "Speech transcription is unavailable") from error
-        if not text.strip():
-            raise ScopeError(422, "ASR_EMPTY", "No speech content was recognized")
+        text = _transcribe(audio_bytes)
+        if transcribe_only:
+            return {**_base(scope, request.request_id, request.world_context),
+                    "transcribed_text": text}
         legacy = CompanionDialogueRequest(
             companion_id=request.companion_id,
             text=text,

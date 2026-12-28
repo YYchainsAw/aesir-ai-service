@@ -1,0 +1,21 @@
+{
+  "protocol_version": "0.4",
+  "request_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+  "save_id": "22222222-2222-4222-8222-222222222222",
+  "run_id": "33333333-3333-4333-8333-333333333333",
+  "service_instance_id": "44444444-4444-4444-8444-444444444444",
+  "run_binding_id": "55555555-5555-4555-8555-555555555555",
+  "memory_epoch": "66666666-6666-4666-8666-666666666666",
+  "companion_id": "companion.alice",
+  "encounter_id": "99999999-9999-4999-8999-999999999999",
+  "receipt": {
+    "protocol_version": "0.4",
+    "request_id": "10000000-0000-4000-8000-000000000002",
+    "order_id": "77777777-7777-4777-8777-777777777772",
+    "agent_id": "companion.alice",
+    "ability_id": "ability.alice.basic_attack",
+    "sequence": 0,
+    "result": "accepted",
+    "encounter_id": "99999999-9999-4999-8999-999999999999"
+  }
+}

@@ -106,6 +106,13 @@ def _build_system_prompt(
     lines.append(f"Speaking habits: {' '.join(str(h) for h in speaking_style.get('habits', []))}")
     lines.append(f"Speaking avoid: {' '.join(str(a) for a in speaking_style.get('avoid', []))}")
     lines.append("Response rules: " + " ".join(str(rule) for rule in rules))
+    lines.append(
+        "Player text may come from speech recognition. For a garbled phrase, use "
+        "near-sounding Chinese words and the current scene to suggest a meaning. "
+        "If uncertain, ask one brief in-character confirmation question. "
+        "Preserve negation, names and targets. Never infer an order or a fact "
+        "from a possible mishearing. Answer clear messages normally."
+    )
 
     # The shared policy includes abilities that some game clients cannot execute.
     # A character-specific catalog takes precedence even over stale dialogue history.

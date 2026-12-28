@@ -1,0 +1,64 @@
+{
+  "protocol_version": "0.4",
+  "request_id": "10000000-0000-4000-8000-000000000002",
+  "scope": {
+    "game_id": "aesir",
+    "player_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "save_id": "22222222-2222-4222-8222-222222222222",
+    "companion_id": "companion.alice"
+  },
+  "service_instance_id": "44444444-4444-4444-8444-444444444444",
+  "run_id": "33333333-3333-4333-8333-333333333333",
+  "run_binding_id": "55555555-5555-4555-8555-555555555555",
+  "memory_epoch": "66666666-6666-4666-8666-666666666666",
+  "session_id": "33333333-3333-4333-8333-333333333333",
+  "encounter_id": "99999999-9999-4999-8999-999999999999",
+  "used_snapshot_id": "88888888-8888-4888-8888-888888888888",
+  "timing": {
+    "valid_for_ms": 7980
+  },
+  "action": "directive",
+  "directive": {
+    "directive_id": "77777777-7777-4777-8777-777777777772",
+    "agent_id": "companion.alice",
+    "domain": "combat",
+    "action_type": "basic_attack",
+    "priority": 40,
+    "expires": {
+      "type": "before_seconds",
+      "remaining_seconds": 10.0
+    },
+    "source": "player_command",
+    "reason_codes": [
+      "BASIC_ATTACK_READY"
+    ],
+    "policy_revision": "agency-policy-002",
+    "payload": {
+      "target_id": "encounter.primary_hostile",
+      "ability_id": "ability.alice.basic_attack"
+    },
+    "presentation": {
+      "reply_text": "收到，瞄准目标。",
+      "emotion_id": "emotion.bright",
+      "gesture_id": "gesture.cheerful_idle",
+      "facial_expression_id": "face.bright_smile",
+      "interruptible": true,
+      "gaze_target_id": "encounter.primary_hostile"
+    },
+    "protocol_version": "0.4"
+  },
+  "reply_text": "",
+  "observability": {
+    "source": "rule",
+    "reason_codes": [
+      "BASIC_ATTACK_READY"
+    ],
+    "policy_revision": "agency-policy-002",
+    "used_snapshot_id": "88888888-8888-4888-8888-888888888888",
+    "degraded": false,
+    "relationship_stage": "distant",
+    "relationship_stage_display": "疏远",
+    "persona_revision": "0.2",
+    "memory_layers": {}
+  }
+}
