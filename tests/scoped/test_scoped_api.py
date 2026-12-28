@@ -289,6 +289,144 @@ def test_scoped_voice_chat_validates_scope_transcribes_and_replies(h, monkeypatc
     assert body["scope"] == ctx["scope"]
 
 
+VOICE_STEP = "/v1/scoped/agent/step/voice"
+
+
+def _send_voice_step(h, body, audio=b"wav"):
+    return h.client.post(VOICE_STEP, data={"metadata": json.dumps(body)},
+                         files={"audio": ("command.wav", audio, "audio/wav")})
+
+
+def _voice_step_body(h, context, *, combat=False):
+    body = h.agent(context)
+    del body["text"]
+    if combat:
+        event = h.event(context, combat=True)
+        body.update(world_context=event["world_context"], encounter_id=event["encounter_id"])
+    return body
+
+
+@pytest.mark.parametrize("spoken,combat,expected", [
+    ("艾莉，跟我来。", False, "follow"), ("原地等我！", False, "wait"),
+    ("帮我攻击前面的敌人", True, "basic_attack"), ("立即爆发", True, "burst"),
+    ("艾莉，用奥术弹", True, "basic_attack"), ("用爆裂魔法", True, "burst"),
+    ("攻击他", False, None), ("不要攻击他", True, None), ("取消爆发", True, None),
+    ("准备爆发", True, None), ("别跟我来", False, None), ("跟我来？", False, None),
+    ("开达", True, None), ("当我攻击前面的敌人", True, None),
+    ("你知道附近哪里有宝箱吗", False, None), ("攻击他，然后跟我来", True, None),
+])
+def test_voice_step_decision_and_receipt(h, monkeypatch, spoken, combat, expected):
+    calls = []
+
+    class Recognizer:
+        def transcribe(self, audio):
+            calls.append(audio)
+            return spoken
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Recognizer)
+    monkeypatch.setattr("app.services.companion.dialogue_service.create_dialogue_reply",
+                        lambda *_: pytest.fail("Command route must not generate chat"))
+    context = h.bind()
+    body = _voice_step_body(h, context, combat=combat)
+    first = _send_voice_step(h, body)
+    assert first.status_code == 200, first.text
+    result = first.json()
+    assert "transcribed_text" not in result  # UE OnlyKeys requires the existing envelope.
+    assert result["used_snapshot_id"] == body["world_context"]["snapshot_id"]
+    assert _send_voice_step(h, body).json() == result
+    code(_send_voice_step(h, body, b"other"), 409, "REQUEST_ID_CONFLICT")
+    assert calls == [b"wav"]
+    if not expected:
+        assert result["action"] == "none" and result["directive"] is None
+        return
+    directive = result["directive"]
+    assert result["action"] == "directive" and directive["action_type"] == expected
+    assert directive["source"] == "player_command"
+    assert directive["domain"] == ("combat" if combat else "exploration")
+    if combat:
+        ability = "explosion" if expected == "burst" else "basic_attack"
+        assert directive["payload"] == {"target_id": "encounter.primary_hostile",
+                                        "ability_id": f"ability.alice.{ability}"}
+    else:
+        assert directive["payload"] == ({"target_id": "party.player"} if expected == "follow" else {})
+    for state, sequence, stored in (("accepted", 0, 1), ("executed", 1, 1), ("executed", 1, 0)):
+        receipt = dict(protocol_version="0.4", order_id=directive["directive_id"], result=state,
+                       sequence=sequence, request_id=body["request_id"], agent_id=body["companion_id"],
+                       ability_id=directive["payload"].get("ability_id"), encounter_id=body.get("encounter_id"))
+        ack = h.client.post("/v1/scoped/tactical/executions",
+                            json=h.payload(context, receipt=receipt, encounter_id=body.get("encounter_id")))
+        assert ack.status_code == 202 and ack.json()["stored"] == stored, ack.text
+    params = h.payload(context)
+    del params["request_id"], params["protocol_version"]
+    if combat:
+        params["encounter_id"] = body["encounter_id"]
+    ledger = h.client.get(f"/v1/scoped/directives/{directive['directive_id']}", params=params)
+    assert ledger.json()["state"] == "executed" and ledger.json()["terminal"] is True
+
+
+def test_voice_burst_never_substitutes_a_shield(h, monkeypatch):
+    class Burst:
+        def transcribe(self, audio):
+            return "立即爆发"
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Burst)
+    monkeypatch.setattr("app.services.agency.agent_service._relationship_stage_or_empty", lambda _: "close")
+    body = _voice_step_body(h, h.bind(), combat=True)
+    body["world_context"]["combat"]["companion"]["mp_percent"] = 1
+    result = _send_voice_step(h, body).json()
+    assert result["action"] == "none" and result["directive"] is None
+    assert "VOICE_ACTION_MISMATCH" in result["observability"]["reason_codes"]
+
+
+def test_guest_cannot_use_voice_routes(h, monkeypatch):
+    ctx = h.bind()
+    command = _voice_step_body(h, ctx)
+    chat = _voice_upload(h, ctx)
+    h.principal = Principal(h.principal.player_id, h.principal.save_ids,
+                            frozenset({"npc:use", "guest:alice"}))
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: pytest.fail("ASR invoked"))
+    code(_send_voice_step(h, command), 403, "PERMISSION_DENIED")
+    for path in ("/v1/scoped/speech/transcribe", "/v1/scoped/companion/chat/voice"):
+        response = h.client.post(path, data=chat, files={"audio": ("voice.wav", b"wav", "audio/wav")})
+        code(response, 403, "PERMISSION_DENIED")
+
+
+def test_voice_step_rejects_bad_input_before_asr(h, monkeypatch):
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: pytest.fail("ASR invoked"))
+    body = _voice_step_body(h, h.bind())
+    for changes in ({"text": "攻击"}, {"protocol_version": "0.5"}, {"world_context": None},
+                    {"audio_sha256": "0" * 64}):
+        code(_send_voice_step(h, {**body, **changes}), 422, "INVALID_SCOPE_OR_TIMING")
+    code(_send_voice_step(h, {**body, "save_id": str(uuid4())}), 403, "SCOPE_FORBIDDEN")
+    expired = {**body, "timing": {**h.timing(), "capture_age_ms": 30000}}
+    code(_send_voice_step(h, expired), 409, "SNAPSHOT_EXPIRED")
+    code(_send_voice_step(h, body, b"x" * (2097152 + 1)), 413, "AUDIO_TOO_LARGE")
+    h.bind()
+    code(_send_voice_step(h, body), 409, "RUN_BINDING_STALE")
+
+
+def test_voice_step_rejects_mock_and_malformed_wav(h, monkeypatch):
+    context = h.bind()
+    monkeypatch.setenv("AESIR_ASR_BACKEND", "mock")
+    monkeypatch.setenv("AESIR_ASR_MOCK_TEXT", "跟我来")
+    code(_send_voice_step(h, _voice_step_body(h, context)), 502, "ASR_UNAVAILABLE")
+    monkeypatch.setenv("AESIR_ASR_BACKEND", "faster_whisper")
+    code(_send_voice_step(h, _voice_step_body(h, context)), 422, "AUDIO_INVALID_FORMAT")
+    code(_send_voice_step(h, _voice_step_body(h, context), b""), 422, "ASR_EMPTY")
+
+
+def test_voice_step_honors_cooldown(h, monkeypatch):
+    class Attack:
+        def transcribe(self, audio):
+            return "攻击他"
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Attack)
+    body = _voice_step_body(h, h.bind(), combat=True)
+    body["world_context"]["combat"]["companion"]["ability_states"]["ability.alice.basic_attack"] = "cooldown"
+    result = _send_voice_step(h, body).json()
+    assert result["action"] == "none" and "BASIC_ATTACK_NOT_READY" in result["observability"]["reason_codes"]
+
+
 def _voice_upload(harness, context, **changes):
     body = harness.payload(context, timing=json.dumps(harness.timing()), game_state="exploration")
     body.update(changes)
@@ -318,14 +456,41 @@ def test_voice_retries_do_not_call_asr_twice_and_changed_audio_conflicts(h, monk
     assert calls == [b"first"]
 
 
-def test_stale_voice_binding_is_rejected_before_asr(h, monkeypatch):
+def test_transcription_only_is_replayable_without_chat(h, monkeypatch):
+    calls = []
+
+    class Transcriber:
+        def transcribe(self, audio):
+            calls.append(audio)
+            return "你知道附近哪里有宝箱吗"
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Transcriber)
+    monkeypatch.setattr("app.services.companion.dialogue_service.create_dialogue_reply",
+                        lambda *_: pytest.fail("Pure transcription generated a reply"))
+    body = _voice_upload(h, h.bind())
+    files = {"audio": ("voice.wav", b"wav", "audio/wav")}
+    path = "/v1/scoped/speech/transcribe"
+    first = h.client.post(path, data=body, files=files)
+    assert first.status_code == 200, first.text
+    assert first.json()["transcribed_text"] == "你知道附近哪里有宝箱吗"
+    assert "reply_text" not in first.json()
+    assert h.client.post(path, data=body, files=files).json() == first.json()
+    code(h.client.post("/v1/scoped/companion/chat/voice", data=body, files=files),
+         409, "REQUEST_ID_CONFLICT")
+    code(h.client.post(path, data=body, files={"audio": ("other.wav", b"other")}),
+         409, "REQUEST_ID_CONFLICT")
+    assert calls == [b"wav"]
+
+
+@pytest.mark.parametrize("path", ["/v1/scoped/companion/chat/voice", "/v1/scoped/speech/transcribe"])
+def test_stale_voice_binding_is_rejected_before_asr(h, monkeypatch, path):
     def never():
         pytest.fail("ASR was invoked for a stale binding")
 
     monkeypatch.setattr("app.api.v1.scoped.get_transcriber", never)
     old = h.bind()
     h.bind()
-    response = h.client.post("/v1/scoped/companion/chat/voice", data=_voice_upload(h, old),
+    response = h.client.post(path, data=_voice_upload(h, old),
                              files={"audio": ("voice.wav", b"audio", "audio/wav")})
     code(response, 409, "RUN_BINDING_STALE")
 

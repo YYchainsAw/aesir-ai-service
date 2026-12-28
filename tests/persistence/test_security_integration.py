@@ -75,6 +75,34 @@ def document_snapshot(database):
     return sorted((row["namespace"], row["key_hash"], json.dumps(row["payload"], sort_keys=True)) for row in rows)
 
 
+def test_voice_step_needs_bearer_and_replays_sql_directive(security, monkeypatch):
+    from pathlib import Path
+
+    calls = []
+
+    class Recognizer:
+        def transcribe(self, audio):
+            calls.append(audio)
+            return "原地等我"
+
+    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Recognizer)
+    golden = Path(__file__).resolve().parents[2] / "data/golden/scoped/agent_step_request.json"
+    world = json.loads(golden.read_text(encoding="utf-8"))["world_context"]
+    body = payload(security, world_context=world, timing=dict(
+        capture_age_ms=0, request_age_ms=0, max_snapshot_age_ms=30000, max_request_age_ms=30000))
+    upload = dict(data={"metadata": json.dumps(body)}, files={"audio": ("cmd.wav", b"wav", "audio/wav")})
+    path = "/v1/scoped/agent/step/voice"
+    assert TestClient(app).post(path, **upload).status_code == 401
+    assert not calls
+    first = security.client.post(path, **upload)
+    assert first.status_code == 200, first.text
+    assert first.json()["directive"]["action_type"] == "wait"
+    reset_idempotency_stores()
+    assert security.client.post(path, **upload).json() == first.json()
+    assert calls == [b"wav"]
+    assert not session_history(security)
+
+
 def test_voice_failure_is_durably_replayed_without_second_asr_call(security, monkeypatch):
     from app.services.transcribers.base import TranscriptionError
 

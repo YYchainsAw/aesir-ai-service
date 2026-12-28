@@ -26,6 +26,19 @@ fw = pytest.importorskip("faster_whisper", reason="未安装 faster-whisper")
 from app.services.transcribers import factory  # noqa: E402
 
 
+def test_mandarin_transcript_is_simplified_without_changing_negation(monkeypatch):
+    from types import SimpleNamespace
+    pytest.importorskip("opencc")
+
+    class Model:
+        def transcribe(self, stream, **options):
+            return [SimpleNamespace(text="不要攻擊他。"), SimpleNamespace(text="哪裡有寶箱？")], None
+
+    monkeypatch.setattr("app.services.transcribers.faster_whisper._load_model", Model)
+    monkeypatch.setenv("AESIR_ASR_LANGUAGE", "zh")
+    assert FasterWhisperTranscriber().transcribe(_silent_wav()) == "不要攻击他。哪里有宝箱？"
+
+
 def test_factory_selects_faster_whisper(monkeypatch) -> None:
     """按 env 选到真实后端（构造不加载模型，只需依赖在）。"""
     monkeypatch.setenv("AESIR_ASR_BACKEND", "faster_whisper")

@@ -39,6 +39,13 @@ FILES = (
     "docs/records/data/memory-retrieval-20261118.json",
     "docs/records/data/issue-audit-20261118.json",
     "docs/examples/ue-scoped.http",
+    "docs/guides/_15_ue_voice_command.md",
+    "docs/examples/voice-exploration-metadata.json",
+    "docs/examples/voice-exploration-response.json",
+    "docs/examples/voice-exploration-receipt.json",
+    "docs/examples/voice-combat-metadata.json",
+    "docs/examples/voice-combat-response.json",
+    "docs/examples/voice-combat-receipt.json",
     "docs/guides/_05_client_integration_guide.md",
     "docs/guides/_11_asr_guide.md",
     "docs/guides/_04_scoped_development_guide.md",
@@ -89,6 +96,7 @@ def export(destination: Path) -> Path:
         "This bundle contains source-derived contracts, not runtime evidence.\n"
         "All sample IDs are placeholders. Discover context and bind a fresh run.\n"
         "Keep real Bearer tokens in a private HTTP-client environment.\n"
+        "Voice command integration: docs/guides/_15_ue_voice_command.md\n"
         "No private environment, audio, memory, model weights or runtime logs are included.\n"
         "Historical notes in included guides do not override the current source schema.\n"
         "See manifest.json for the code revision, worktree state and file hashes.\n"

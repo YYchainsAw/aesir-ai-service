@@ -38,6 +38,18 @@ AESIR_ASR_MAX_AUDIO_SECONDS=30
 
 ## UE 接入
 
+**按键发指令**使用 [语音指令一体化接口](_15_ue_voice_command.md)。向 `POST /v1/scoped/agent/step/voice` 一次提交 `metadata` 和 `audio`，直接接收标准 agent 指令或空动作。下方两种流程供转写预览和闲聊使用。
+
+### V 键对话先转写，确认后再发送
+
+UE 提交 `4e8fc45` 的 V 键在 Windows SAPI 完成听写后只发送文字。服务端无法从文字还原录音。要使用服务端识别，保留采集的 PCM，封装成 16 kHz、单声道、16 位 PCM WAV。服务端安装 `requirements-ml.txt` 并启用 `faster_whisper`，中文输出由 OpenCC 转为简体。未安装 OpenCC 时保留模型原文。
+
+1. 复用当前身份和已绑定的局，向 `POST /v1/scoped/speech/transcribe` 提交 multipart。使用与下方语音对话相同的认证头，携带 `audio`、`protocol_version=0.4`、`request_id`、`save_id`、`service_instance_id`、`companion_id`、`run_id`、`run_binding_id`、`memory_epoch` 和 JSON 字符串 `timing`。只需转写时可省略世界快照。
+2. 成功后核对返回的局绑定和请求 ID，丢弃迟到的旧局结果。把 `transcribed_text` 放到可编辑输入框。此步骤不会生成 NPC 回复、更新对话记忆或下发动作。识别失败时允许重录或键入。
+3. 确认后用新请求 ID 和最新快照向 `/v1/scoped/agent/step` 发送文字。原音频重试复用原转写 ID，重新录制换 ID。不要再调用语音对话接口，否则会重复识别。B 键战斗指令仍由客户端处理。
+
+### 一次请求同时转写和生成回复
+
 1. 先获取 scoped context 并显式 bind，使用当前 save、run、binding 和 epoch。
 2. 向 `POST /v1/scoped/companion/chat/voice` 上传 multipart 表单；音频字段为 `audio`，其余字段见 [UE 适配说明](_05_client_integration_guide.md)。
 3. 当前语音入口是 **v0.4 同步**，响应同时包含 `transcribed_text` 与 NPC 回复。超时预算必须覆盖 ASR 和后续生成，不沿用旧端点的 3～5 秒预算。

@@ -56,6 +56,18 @@ def payload(text):
                 facial_expression_id='face.bright_smile', interruptible=True)
 
 
+@pytest.mark.parametrize("raw", ["你知道附近那理由宝相貌", "当我攻击前面的敌人", "不要攻击他"])
+def test_possible_mishearings_keep_original_player_input(raw):
+    class InspectPrompt:
+        def generate_json(self, *, system_prompt, user_prompt):
+            assert raw in user_prompt and raw not in system_prompt
+            assert "confirmation question" in system_prompt
+            assert "Preserve negation" in system_prompt
+            return payload("能再说一遍吗？")
+
+    LLMCompanionDialogueService(InspectPrompt()).reply(CompanionDialogueRequest(text=raw))
+
+
 class Replies:
     def __init__(self, *texts):
         self.texts = texts

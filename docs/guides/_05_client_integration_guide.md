@@ -107,6 +107,8 @@ GET /v1/scoped/requests/{request_id}
 
 ## 5. 语音 NPC
 
+语音指令使用 [UE 语音指令接入指南](_15_ue_voice_command.md) 中的 `POST /v1/scoped/agent/step/voice`。一次上传 WAV 和现有 agent 快照即可接收标准指令。以下表单仅适用于语音闲聊。
+
 服务端入口：`POST /v1/scoped/companion/chat/voice`。
 
 使用 `multipart/form-data`：

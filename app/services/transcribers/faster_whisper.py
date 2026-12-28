@@ -35,6 +35,13 @@ def _load_model():
     )
 
 
+@lru_cache(maxsize=1)
+def _simplifier():
+    from opencc import OpenCC
+
+    return OpenCC("t2s")
+
+
 class FasterWhisperTranscriber(ASRBackend):
     """把音频 bytes 转写为文本。空音频直接返回空串，不触发模型加载。"""
 
@@ -56,7 +63,13 @@ class FasterWhisperTranscriber(ASRBackend):
                 beam_size=1,  # 贪心解码：短指令下比 beam=5 快得多，准确率损失可忽略
                 vad_filter=True,  # 过滤静音/尾音，降低误识别
             )
-            return "".join(seg.text for seg in segments).strip()
+            text = "".join(seg.text for seg in segments).strip()
+            if text and self.language == "zh":
+                try:
+                    return _simplifier().convert(text)
+                except ImportError:
+                    logger.warning("OpenCC unavailable, returning original Whisper text")
+            return text
         except TranscriptionError:
             raise
         except Exception as exc:
