@@ -9,6 +9,7 @@ from time import perf_counter
 import numpy as np
 
 from rl.boss.contract import (
+    UNREAL_ACTION_NAMES as UNREAL_ACTION_NAMES,
     BossAction, OBSERVATION_DIM, SCHEMA_VERSION, make_action_mask, make_observation,
 )
 from rl.boss.release import (
@@ -16,18 +17,6 @@ from rl.boss.release import (
 )
 from rl.boss.rewards import REWARD_REVISION
 from rl.boss.sim import SIMULATION_REVISION
-
-UNREAL_ACTION_NAMES = {
-    BossAction.LIGHT_ATTACK: "LightAttack",
-    BossAction.HEAVY_ATTACK: "HeavyAttack",
-    BossAction.DEFEND: "Defend",
-    BossAction.DODGE: "Dodge",
-    BossAction.PURSUE: "Pursue",
-    BossAction.DISENGAGE: "Disengage",
-    BossAction.USE_ABILITY: "UseAbility",
-    BossAction.GAP_CLOSER_SKILL: "GapCloserSkill",
-    BossAction.UNBLOCKABLE_AREA_SKILL: "UnblockableAreaSkill",
-}
 
 
 @dataclass(frozen=True)

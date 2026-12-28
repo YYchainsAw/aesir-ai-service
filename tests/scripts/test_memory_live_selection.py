@@ -1,6 +1,6 @@
 import pytest
 from app.schemas.memory import MemoryEntry
-from scripts.evaluate_memory_retrieval_live import select_entries
+from scripts.evaluation.evaluate_memory_retrieval_live import select_entries
 
 
 @pytest.mark.parametrize('candidate',[{'ids':['unknown']},{'ids':['a','a']},{'ids':[1]},{'ids':['a','b','c']},{}])

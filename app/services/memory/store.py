@@ -13,13 +13,12 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import threading
 import uuid
 from contextlib import nullcontext
-from pathlib import Path
 
+from app.scoped.storage import quarantine_json, write_json_file
 from app.scoped.storage import (
     checked_npc, guarded_commit, read_memory_document, scope_lock,
     state_directory, write_memory_document,
@@ -118,7 +117,7 @@ class MemoryStore:
             self._snapshot = MemorySnapshot.from_document(data)
         except (json.JSONDecodeError, ValueError):
             # 保留损坏现场，隔离后以空记忆继续（FR-018 同思路的保守恢复）
-            self._quarantine()
+            quarantine_json(self._path)
             self._snapshot = MemorySnapshot()
 
     def snapshot(self) -> MemorySnapshot:
@@ -481,20 +480,10 @@ class MemoryStore:
             raise MemoryStoreError(f"记忆目录不可创建：{self._dir}") from error
 
         payload = json.dumps(self._snapshot.to_document(), ensure_ascii=False, indent=2)
-        tmp = self._path.with_suffix(".json.tmp")
         try:
-            tmp.write_text(payload, encoding="utf-8")
-            if self._path.exists():
-                os.replace(self._path, self._path.with_suffix(".json.bak"))
-            os.replace(tmp, self._path)
+            write_json_file(self._path, payload, backup=True)
         except OSError as error:
             raise MemoryStoreError(f"记忆写入失败：{self._path}") from error
-
-    def _quarantine(self) -> None:
-        try:
-            os.replace(self._path, self._path.with_suffix(".json.corrupt"))
-        except OSError:
-            pass  # 隔离失败也继续：以空记忆运行（保守降级）
 
 
 # ---------------------------------------------------------------------------

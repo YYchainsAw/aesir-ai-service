@@ -7,7 +7,7 @@ from app.schemas.world_context import WorldContext
 from app.schemas.memory import MemoryEntry, TopicImpression
 from app.services.companion.profile_repository import CompanionProfile
 from app.services.companion.session_memory import DialogueTurn
-from app.services.llm.untrusted_input import untrusted_input_notice, wrap_untrusted_input
+from app.services.llm.untrusted_input import untrusted_input_notice
 from app.services.memory.retrieval import format_impression_block, format_memory_block
 from app.services.skills.tools import ToolResult, tool_menu
 from app.services.tactical.policy import get_policy

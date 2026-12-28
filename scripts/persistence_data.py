@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-from collections import defaultdict
 from datetime import date, datetime, timezone
 from decimal import Decimal
 import hashlib
@@ -20,7 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.persistence.database import checked_namespace, database_for_initialization, get_database, parts_hash, unavailable
-from app.persistence.schema import SCHEMA_VERSION, documents, metadata, schema_versions, state_versions
+from app.persistence.schema import SCHEMA_VERSION, documents, metadata, state_versions
 from app.scoped.context import safe_segment
 from app.scoped.errors import ScopeError
 from app.schemas.memory import MemorySnapshot

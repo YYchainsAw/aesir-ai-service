@@ -53,7 +53,7 @@ Invoke-RestMethod "$base/v1/scoped/context?companion_id=companion.alice&save_id=
 | 同步与恢复 | `POST /combat/events`、`POST /world/events`、`GET /recovery/state` | 提交世界事实，断线或读档后核对上下文，丢弃过期回调 |
 | 结束本次游玩 | `POST /runs/end` | 结束绑定，下一局重新获取上下文 |
 
-[艾莉的能力配置](data/personas/aesir/companion.alice/abilities.yaml)列出普通射击和爆裂射击。技能提问和寒暄不会直接授权施法。跟随、等待等意图由 UE 结合当前状态处理。客户端缺少表演数据时仍可展示文本。字段和幂等规则见 [NPC 契约](docs/protocols/_01_npc_contract.md)、[UE 接入指南](docs/guides/_05_client_integration_guide.md)及[当前路由](app/api/v1/scoped.py)。
+[艾莉的能力配置](data/personas/aesir/companion.alice/abilities.yaml)列出普通射击和爆裂射击。技能提问和寒暄不会直接授权施法。跟随、等待等意图由 UE 结合当前状态处理。客户端缺少表演数据时仍可展示文本。字段和幂等规则见 [NPC 契约](docs/protocols/_01_npc_contract.md)、[UE 接入指南](docs/guides/_05_client_integration_guide.md)及[当前路由](app/api/v1/scoped/)。
 
 ## 配置真实服务
 
@@ -73,6 +73,22 @@ python -m scripts.rl.boss.serve --host 127.0.0.1 --port 18012
 ```
 
 从另一个终端请求 `http://127.0.0.1:18012/health`，核对模型加载状态。UE 使用 `-AesirBossPolicy=RL -AesirBossServiceUrl=http://127.0.0.1:18012` 连接，决策接口为 `POST /v1/boss/policy/decide`。如需比较行为树基线，改用 `-AesirBossPolicy=BT`。
+
+## 代码与脚本位置
+
+艾莉的 [HTTP 路由](app/api/v1/scoped/) 按对话、语音、战斗、记忆与恢复等职责拆分。[请求执行](app/api/v1/scoped/execution.py) 统一处理同步和异步请求的预算、去重与提交。业务逻辑在 [services](app/services/)，存档隔离在 [scoped](app/scoped/)，数据库访问在 [persistence](app/persistence/)。
+
+| 用途 | 实现位置 | 示例命令 |
+| --- | --- | --- |
+| 本地调试 | [dev](scripts/dev/) | `python -m scripts.dev.chat_console --help` |
+| 对话与记忆评估 | [evaluation](scripts/evaluation/) | `python -m scripts.evaluation.evaluate_memory_retrieval --help` |
+| 旧存档迁移 | [migration](scripts/migration/) | `python -m scripts.migration.migrate_memory_impressions --help` |
+| 数据维护 | [maintenance](scripts/maintenance/) | `python -m scripts.maintenance.prune_dialogue_signals --help` |
+| 集成验证 | [verification](scripts/verification/) | `python -m scripts.verification.verify_sql_recovery --help` |
+| 部署检查 | [deployment](scripts/deployment/) | `python -m scripts.deployment.release_preflight --help` |
+| Boss 训练、评估与发布 | [rl/boss](scripts/rl/boss/) | `python -m scripts.rl.boss.eval_frozen --help` |
+
+原有命令入口仍可使用。修改脚本逻辑时请编辑对应子目录的实现。
 
 ## 检查改动
 

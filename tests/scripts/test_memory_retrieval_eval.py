@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.evaluate_memory_retrieval import compare
+from scripts.evaluation.evaluate_memory_retrieval import compare
 
 
 def fixture():

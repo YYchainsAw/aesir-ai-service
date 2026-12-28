@@ -26,7 +26,7 @@ from app.scoped.context import RequestScope
 from app.scoped.errors import ScopeError
 from app.scoped.idempotency import NotStartedError
 from app.scoped.scheduling import InMemoryScheduler, SchedulerBackend, _Request
-from app.scoped.timing import TimingBudget, current_budget, use_budget
+from app.scoped.timing import current_budget, use_budget
 
 
 _active: ContextVar[_Request | None] = ContextVar("scoped_active_request", default=None)

@@ -11,9 +11,13 @@ B-01 路径改造后，旧数据不会自动出现在新路径下。本脚本在
 
 from __future__ import annotations
 
-import shutil
 import sys
 from pathlib import Path
+
+if __package__:
+    from .migration.namespace import move_to_namespace
+else:
+    from migration.namespace import move_to_namespace
 
 
 def migrate(*, memory_root: Path | None = None, game_id: str = "aesir") -> int:
@@ -23,25 +27,7 @@ def migrate(*, memory_root: Path | None = None, game_id: str = "aesir") -> int:
         print(f"记忆根目录不存在：{root}")
         return 0
 
-    target_root = root / game_id
-    target_root.mkdir(parents=True, exist_ok=True)
-
-    moved = 0
-    for path in sorted(root.iterdir()):
-        if not path.is_dir():
-            continue
-        if path.name == game_id:
-            # 已经是命名空间目录
-            continue
-        target = target_root / path.name
-        if target.exists():
-            print(f"跳过：目标目录已存在 {target}")
-            continue
-        shutil.move(str(path), str(target))
-        print(f"已迁移：{path} -> {target}")
-        moved += 1
-
-    return moved
+    return move_to_namespace(root, game_id)
 
 
 if __name__ == "__main__":

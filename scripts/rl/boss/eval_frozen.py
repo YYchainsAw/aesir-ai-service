@@ -17,14 +17,13 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from rl.boss.contract import ACTION_COUNT, OBSERVATION_DIM, BossAction, make_action_mask
-from rl.boss.evaluation import evaluate_policy
-from rl.boss.policy import RuleBossPolicy
-from scripts.rl.boss.inventory import EXPECTED_SHA256, MODEL_NAME, ROOT, digest
-
-
-from rl.boss.policy_adapter import PPOBossPolicy as FrozenBossPolicy
+from rl.boss.artifact import EXPECTED_SHA256 as EXPECTED_SHA256, MODEL_NAME
+from rl.boss.evaluation import evaluate_policy, validate_holdout_seeds
 from rl.boss.model_loader import FrozenModelLoader
+from rl.boss.policy import RuleBossPolicy
+from rl.boss.policy_adapter import PPOBossPolicy as FrozenBossPolicy
+from scripts.rl.boss.inventory import ROOT, digest
+
 
 def load_frozen_policy(model_path: Path) -> FrozenBossPolicy:
     loader = FrozenModelLoader(model_path)
@@ -33,12 +32,9 @@ def load_frozen_policy(model_path: Path) -> FrozenBossPolicy:
     policy.validation = loader.validation
     return policy
 
+
 def validate_seeds(episodes: int, seed: int) -> None:
-    if episodes <= 0 or seed < 0:
-        raise ValueError("episodes must be positive and seed must be nonnegative")
-    # Recorded selection: 300 episodes/profile starting at 50000.
-    if seed < 50300 and seed + episodes > 50000:
-        raise ValueError("evaluation seeds overlap recorded selection seeds [50000, 50300)")
+    validate_holdout_seeds(base_seed=seed, episodes_per_profile=episodes)
 
 
 def run_evaluation(*, model_path: Path, output: Path, episodes: int, seed: int) -> dict:

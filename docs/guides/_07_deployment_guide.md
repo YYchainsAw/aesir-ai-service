@@ -93,8 +93,8 @@ python3.12 -m venv .venv
 部署前可执行只读配置检查：
 
 ```bash
-python scripts/release_preflight.py --mode staging
-python scripts/release_preflight.py --mode production --json
+python scripts/deployment/release_preflight.py --mode staging
+python scripts/deployment/release_preflight.py --mode production --json
 ```
 
 该检查会阻止开发身份、JSON 存储、内存调度、缺失数据库连接、mock ASR 和缺失 LLM 凭据进入生产配置；它只检查进程配置，不替代 HTTPS、UE 实际运行、外部供应商、备份恢复或容量验收。

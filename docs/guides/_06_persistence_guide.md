@@ -63,7 +63,7 @@ $env:AESIR_ASR_BACKEND='mock'
 | 409 | 两者均检查 service_instance、run/binding/encounter/epoch、重复 ID 与载荷冲突等生命周期条件 | 除共同条件外，SQL 事务/同步还检查 `STATE_VERSION_CONFLICT`、`SAVE_GENERATION_STALE` 等持久版本屏障 |
 | 503 | 状态文件、人格资源、运行服务不可用等；`/sync/*` 因未启用 SQL 返回 `PERSISTENCE_REQUIRED`；上游失败若允许 mock/fallback，可能返回降级成功，必须看 `source` | 也有公共不可用条件；凭据或准入数据库故障为 `AUTH_UNAVAILABLE`，不能将数据库故障当作无效 token。SQL schema 启动失败另看进程日志 |
 
-发布前可执行 `python -m scripts.release_preflight --mode production --json`，有 BLOCK 时退出码为 1。它只检查配置门禁，不联网验证数据库、提供方、证书、备份、容量或 UE。本机 development/json/memory 被阻止用于生产是预期结果；当前可复现证据见 [P1 服务端验证](../records/_05_p1_server_verification.md)。
+发布前可执行 `python -m scripts.deployment.release_preflight --mode production --json`，有 BLOCK 时退出码为 1。它只检查配置门禁，不联网验证数据库、提供方、证书、备份、容量或 UE。本机 development/json/memory 被阻止用于生产是预期结果；当前可复现证据见 [P1 服务端验证](../records/_05_p1_server_verification.md)。
 
 ## 1. 环境与配置
 

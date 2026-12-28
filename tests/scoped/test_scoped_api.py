@@ -263,7 +263,7 @@ def test_scoped_voice_chat_validates_scope_transcribes_and_replies(h, monkeypatc
             assert audio == b"wav"
             return "你好，艾莉"
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: StubTranscriber())
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", lambda: StubTranscriber())
     ctx = h.bind()
     data = {
         "protocol_version": "0.4",
@@ -323,7 +323,7 @@ def test_voice_step_decision_and_receipt(h, monkeypatch, spoken, combat, expecte
             calls.append(audio)
             return spoken
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Recognizer)
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", Recognizer)
     monkeypatch.setattr("app.services.companion.dialogue_service.create_dialogue_reply",
                         lambda *_: pytest.fail("Command route must not generate chat"))
     context = h.bind()
@@ -369,7 +369,7 @@ def test_voice_burst_never_substitutes_a_shield(h, monkeypatch):
         def transcribe(self, audio):
             return "立即爆发"
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Burst)
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", Burst)
     monkeypatch.setattr("app.services.agency.agent_service._relationship_stage_or_empty", lambda _: "close")
     body = _voice_step_body(h, h.bind(), combat=True)
     body["world_context"]["combat"]["companion"]["mp_percent"] = 1
@@ -385,7 +385,7 @@ def test_guest_cannot_use_external_voice_routes(h, monkeypatch):
     chat = _voice_upload(h, ctx)
     h.principal = Principal(h.principal.player_id, h.principal.save_ids,
                             frozenset({"npc:use", "guest:alice"}))
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: pytest.fail("ASR invoked"))
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", lambda: pytest.fail("ASR invoked"))
     code(_send_voice_step(h, command), 403, "PERMISSION_DENIED")
     for path in ("/v1/scoped/speech/transcribe", "/v1/scoped/companion/chat/voice"):
         response = h.client.post(path, data=chat, files={"audio": ("voice.wav", b"wav", "audio/wav")})
@@ -393,7 +393,7 @@ def test_guest_cannot_use_external_voice_routes(h, monkeypatch):
 
 
 def test_voice_step_rejects_bad_input_before_asr(h, monkeypatch):
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: pytest.fail("ASR invoked"))
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", lambda: pytest.fail("ASR invoked"))
     body = _voice_step_body(h, h.bind())
     for changes in ({"text": "攻击"}, {"protocol_version": "0.5"}, {"world_context": None},
                     {"audio_sha256": "0" * 64}):
@@ -421,7 +421,7 @@ def test_voice_step_honors_cooldown(h, monkeypatch):
         def transcribe(self, audio):
             return "攻击他"
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Attack)
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", Attack)
     body = _voice_step_body(h, h.bind(), combat=True)
     body["world_context"]["combat"]["companion"]["ability_states"]["ability.alice.basic_attack"] = "cooldown"
     result = _send_voice_step(h, body).json()
@@ -442,7 +442,7 @@ def test_voice_retries_do_not_call_asr_twice_and_changed_audio_conflicts(h, monk
             calls.append(audio)
             return "你好"
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: Transcriber())
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", lambda: Transcriber())
     body = _voice_upload(h, h.bind())
     first = h.client.post("/v1/scoped/companion/chat/voice", data=body,
                           files={"audio": ("voice.wav", b"first", "audio/wav")})
@@ -465,7 +465,7 @@ def test_transcription_only_is_replayable_without_chat(h, monkeypatch):
             calls.append(audio)
             return "你知道附近哪里有宝箱吗"
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Transcriber)
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", Transcriber)
     monkeypatch.setattr("app.services.companion.dialogue_service.create_dialogue_reply",
                         lambda *_: pytest.fail("Pure transcription generated a reply"))
     body = _voice_upload(h, h.bind())
@@ -488,7 +488,7 @@ def test_stale_voice_binding_is_rejected_before_asr(h, monkeypatch, path):
     def never():
         pytest.fail("ASR was invoked for a stale binding")
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", never)
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", never)
     old = h.bind()
     h.bind()
     response = h.client.post(path, data=_voice_upload(h, old),
@@ -512,7 +512,7 @@ def test_voice_errors_remain_recoverable(h, monkeypatch, failure, expected_statu
                 raise AudioValidationError("Use PCM WAV", code="AUDIO_INVALID_FORMAT")
             return ""
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: Transcriber())
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", lambda: Transcriber())
     response = h.client.post("/v1/scoped/companion/chat/voice", data=_voice_upload(h, h.bind()),
                              files={"audio": ("voice.wav", b"audio", "audio/wav")})
     code(response, expected_status, expected_code)
@@ -525,7 +525,7 @@ def test_voice_upload_size_limit_precedes_transcription(h, monkeypatch):
     def never():
         pytest.fail("Oversized audio reached ASR")
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", never)
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", never)
     response = h.client.post("/v1/scoped/companion/chat/voice", data=_voice_upload(h, h.bind()),
                              files={"audio": ("voice.wav", b"x" * 45, "audio/wav")})
     code(response, 413, "AUDIO_TOO_LARGE")
@@ -576,7 +576,7 @@ def test_snapshot_utc_is_log_only_but_relative_age_expires(h):
 @pytest.mark.parametrize("interruption", ["reset", "end", "expiry"])
 def test_inflight_generation_cannot_commit_after_invalidation(h, monkeypatch, interruption):
     import app.services.companion.dialogue_service as dialogue
-    import app.api.v1.scoped as routes
+    from app.api.v1.scoped import execution as routes
     from app.scoped.timing import TimingBudget
     ctx = h.bind()
     p = h.chat(ctx)
@@ -644,7 +644,7 @@ def test_concurrent_duplicate_chat_invokes_business_once(h, monkeypatch):
 
 
 def test_http_event_capacity_rejection_does_not_poison_request_outcome(h, monkeypatch):
-    import app.api.v1.scoped as routes
+    from app.api.v1.scoped import combat as routes
     from app.scoped.idempotency import IdempotencyStore
     store = IdempotencyStore(max_entries=1)
     store.execute("occupied", {}, lambda: None)

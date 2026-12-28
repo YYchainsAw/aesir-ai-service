@@ -38,7 +38,7 @@
 配置门禁命令（需由部署者先加载实际私有环境）：
 
 ```bash
-/opt/aesir-ai/current/.venv/bin/python -m scripts.release_preflight --mode production --json
+/opt/aesir-ai/current/.venv/bin/python -m scripts.deployment.release_preflight --mode production --json
 ```
 
 预检不连接模型、数据库或 Redis；实际 SQL 结构在应用启动时另检查。空模板应阻止发布。Web 代理 130 秒超时不代表应用预算增加：请求仍受客户端 timing 与服务端 120 秒上限约束，语音也要计入 ASR 和后续生成耗时。

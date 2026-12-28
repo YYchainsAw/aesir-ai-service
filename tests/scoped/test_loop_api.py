@@ -439,7 +439,7 @@ def test_existing_chat_and_agent_json_fields_remain_compatible(loop):
 
 def test_expiry_after_final_commit_reports_unknown_without_reexecuting(loop, generation, monkeypatch):
     """A post-owner idempotency check must not label committed effects expired."""
-    from app.api.v1 import scoped as scoped_routes
+    from app.api.v1.scoped import execution as scoped_routes
     from app.scoped.idempotency import get_request_store
     from app.scoped.timing import TimingBudget
 

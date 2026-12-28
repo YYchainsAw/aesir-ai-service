@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from app.services.companion.dialogue_signals import record_turn_signal
 from app.services.companion.signal_files import write_signal
-from scripts.prune_dialogue_signals import prune
+from scripts.maintenance.prune_dialogue_signals import prune
 
 
 def test_metadata_mode_removes_text_topics_and_matched_fragments(monkeypatch,tmp_path):

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.config import Settings
-from scripts.release_preflight import run_preflight
+from scripts.deployment.release_preflight import run_preflight
 
 
 def _settings(tmp_path: Path, **overrides) -> Settings:
@@ -88,7 +88,7 @@ def test_unreadable_database_file_is_a_specific_block(tmp_path, monkeypatch):
 
 
 def test_configuration_error_does_not_print_private_values(monkeypatch, capsys):
-    from scripts import release_preflight
+    from scripts.deployment import release_preflight
     def failed():
         raise ValueError('synthetic-private-key-value')
     monkeypatch.setattr(release_preflight, 'get_settings', failed)

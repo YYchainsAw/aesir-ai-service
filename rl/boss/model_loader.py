@@ -10,13 +10,12 @@ from threading import Lock
 
 
 from rl.boss.contract import (
+    UNREAL_ACTION_NAMES as UNREAL_ACTION_NAMES,
     ACTION_COUNT,
     BossAction,
     FEATURE_NAMES,
     OBSERVATION_DIM,
     SCHEMA_VERSION,
-    make_action_mask,
-    make_observation,
 )
 from rl.boss.artifact import (
     EXPECTED_ACTION_COUNT,
@@ -39,18 +38,6 @@ DEFAULT_MODEL_PATH = (
     / "deployment"
     / f"{MODEL_NAME}.zip"
 )
-
-UNREAL_ACTION_NAMES = {
-    BossAction.LIGHT_ATTACK: "LightAttack",
-    BossAction.HEAVY_ATTACK: "HeavyAttack",
-    BossAction.DEFEND: "Defend",
-    BossAction.DODGE: "Dodge",
-    BossAction.PURSUE: "Pursue",
-    BossAction.DISENGAGE: "Disengage",
-    BossAction.USE_ABILITY: "UseAbility",
-    BossAction.GAP_CLOSER_SKILL: "GapCloserSkill",
-    BossAction.UNBLOCKABLE_AREA_SKILL: "UnblockableAreaSkill",
-}
 
 
 class ModelValidationError(RuntimeError):

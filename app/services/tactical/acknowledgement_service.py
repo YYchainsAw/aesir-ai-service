@@ -1,6 +1,5 @@
 """从对应角色的人设资料生成战术确认回复。"""
 
-from typing import Any
 
 from app.schemas.tactical_order import TacticalAcknowledgement
 from app.services.companion.profile_repository import (

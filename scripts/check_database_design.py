@@ -18,7 +18,7 @@ from sqlalchemy.schema import CreateTable
 
 from app.persistence import auth, journal  # noqa: F401 -- register all eight tables
 from app.persistence.schema import SCHEMA_VERSION, metadata
-from app.persistence.validation import foreign_key_signature as _foreign_key_signature, schema_differences
+from app.persistence.validation import schema_differences
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]

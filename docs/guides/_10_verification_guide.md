@@ -32,9 +32,9 @@ style_violations及其他可选观测按实际返回/日志记录。是否存在
 
 | 工具 | 命令 | 结果边界 |
 | --- | --- | --- |
-| 终端对话 | `.\.venv\Scripts\python -m scripts.chat_console` | 可检查人格/会话；会产生正常记忆和完整文本信号记录 |
+| 终端对话 | `.\.venv\Scripts\python -m scripts.dev.chat_console` | 可检查人格/会话；会产生正常记忆和完整文本信号记录 |
 | 假UE流程 | `.\.venv\Scripts\python -m scripts.command_service.mock_ue_flow` | 先启动服务；HTTP/回执演示可写运行数据，不等于实际UE角色执行 |
-| 记忆持久化演示 | `.\.venv\Scripts\python -m scripts.demo_memory_persistence` | 按脚本选定的隔离/数据目录检查，不能拿演示替真实角色删除验收 |
+| 记忆持久化演示 | `.\.venv\Scripts\python -m scripts.dev.demo_memory_persistence` | 按脚本选定的隔离/数据目录检查，不能拿演示替真实角色删除验收 |
 | 事后统计 | `.\.venv\Scripts\python -m scripts.metrics_report` | 汇总既有日志，PASS含采集/覆盖代理，不直接判定全部SC需求通过 |
 | 自动测试 | [核心回归命令](_08_remote_development_guide.md#核心回归)，含 `tests/scoped` | 记录具体commit及实际输出；单元/API测试不等于真实后端、UE或正式性能验收 |
 
