@@ -5,7 +5,6 @@ Example: python -m scripts.rl.boss.inventory
 """
 from __future__ import annotations
 
-from hashlib import sha256
 import importlib.metadata as metadata
 import json
 from pathlib import Path
@@ -16,16 +15,9 @@ import argparse
 
 from rl.boss.contract import ACTION_COUNT, FEATURE_NAMES, SCHEMA_VERSION, BossAction
 from rl.boss.artifact import EXPECTED_SHA256, MODEL_NAME
+from scripts.rl.boss.release_entry import file_sha256 as digest
 
 ROOT = Path(__file__).resolve().parents[3]
-
-
-def digest(path: Path) -> str:
-    result = sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            result.update(block)
-    return result.hexdigest()
 
 
 def zip_metadata(path: Path) -> dict:

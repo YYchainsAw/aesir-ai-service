@@ -59,6 +59,18 @@ class BossAction(IntEnum):
 
 ACTION_COUNT = len(BossAction)
 
+UNREAL_ACTION_NAMES = {
+    BossAction.LIGHT_ATTACK: "LightAttack",
+    BossAction.HEAVY_ATTACK: "HeavyAttack",
+    BossAction.DEFEND: "Defend",
+    BossAction.DODGE: "Dodge",
+    BossAction.PURSUE: "Pursue",
+    BossAction.DISENGAGE: "Disengage",
+    BossAction.USE_ABILITY: "UseAbility",
+    BossAction.GAP_CLOSER_SKILL: "GapCloserSkill",
+    BossAction.UNBLOCKABLE_AREA_SKILL: "UnblockableAreaSkill",
+}
+
 
 def make_observation(values: Iterable[float]) -> tuple[float, ...]:
     """Build and validate one schema-v4 observation."""
