@@ -60,7 +60,7 @@ $env:AESIR_GAME_ID = 'demo-vn'
 
 | 目的 | 命令或入口 |
 | --- | --- |
-| 检查人格、关系、记忆 | `.\.venv\Scripts\python -m scripts.chat_console`；或注册角色的console/state、console/memory |
+| 检查人格、关系、记忆 | `.\.venv\Scripts\python -m scripts.dev.chat_console`；或注册角色的console/state、console/memory |
 | 文本闲聊 | companion/chat；语音闲聊为companion/chat/voice，不能误用voice/command |
 | 战斗命令/旧订单 | tactical/command或commands/parse；显式提供当前角色、目标和能力目录 |
 | 非战斗文本/心跳 | agent/step带text/不传text；action为none或directive |

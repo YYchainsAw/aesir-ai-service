@@ -63,7 +63,7 @@ $env:AESIR_COORDINATION_BACKEND='memory'
 .\.venv\Scripts\python.exe -m pytest tests/scoped/test_requests.py tests/persistence/test_recovery_api.py tests/persistence/test_memory_correction.py -q --tb=short
 ```
 
-客户端流程及失败码见[接入指南](_05_client_integration_guide.md)和[模式差异](_06_persistence_guide.md)。运行中的开发实例也可按 `scripts/v05_async_e2e.py` 开头说明配置地址/身份后执行该脚本；脚本会写合成业务状态，仅对隔离实例执行。
+客户端流程及失败码见[接入指南](_05_client_integration_guide.md)和[模式差异](_06_persistence_guide.md)。运行中的开发实例也可按 `scripts/verification/v05_async_e2e.py` 开头说明配置地址/身份后执行该脚本；脚本会写合成业务状态，仅对隔离实例执行。
 
 停止本机前台实例用 Ctrl+C，确认进程退出后，用相同版本、相同私有配置和状态目录重新启动。JSON 保留记忆/关系文件，不保留内存请求缓存/绑定；重新 context/bind，不重播旧 POST。SQL 用当前自有 Bearer 读取 `/recovery/state`、`/recovery/operations/{id}`、`/recovery/directives/{id}`，核对原 run 后再建立新绑定；恢复结果不驱动历史动作，离线事实/回执沿用稳定身份及 generation/epoch 分项确认。操作级恢复不返回可执行 result。
 
