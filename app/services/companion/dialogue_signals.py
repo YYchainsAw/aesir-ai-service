@@ -30,12 +30,11 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
-from pathlib import Path
 
 from app.config import get_settings
 from app.scoped.context import current_scope
 from app.scoped.storage import (
-    append_jsonl, signal_directory, signal_metadata, guarded_commit, unavailable,
+    signal_directory, signal_metadata, guarded_commit, unavailable,
 )
 
 # 玩家负面反馈模式（记错/编造/复读的玩家侧表述——实测日志出现过的形态）。

@@ -7,7 +7,7 @@
 ``LLMError``(继承共享的 ``LLMClientError``)，由 facade 捕获后回退规则解析器。
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -20,9 +20,6 @@ from app.services.llm.client import LLMClientError
 from app.services.llm.factory import create_llm_client
 from app.services.llm.untrusted_input import untrusted_input_notice, wrap_untrusted_input
 from app.services.parsers.base import CommandParser
-
-if TYPE_CHECKING:
-    from app.services.llm.client import LLMClient
 
 
 class LLMError(LLMClientError):

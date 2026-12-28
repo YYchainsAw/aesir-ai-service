@@ -11,11 +11,10 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
-from pathlib import Path
 from contextlib import nullcontext
 
+from app.scoped.storage import quarantine_json, write_json_file
 from app.scoped.storage import checked_npc, state_directory, scope_lock, guarded_commit, unavailable
 
 from app.config import get_settings
@@ -76,7 +75,7 @@ class RelationshipStore:
             # 保留损坏现场（.corrupt），尝试备份，否则回退初值
             if self._scope:
                 raise unavailable()
-            self._quarantine()
+            quarantine_json(self._path)
             self._fallback_to_backup_or_initial()
             return
         self._set(state)
@@ -140,22 +139,12 @@ class RelationshipStore:
             raise RelationshipStoreError(f"关系目录不可创建：{self._dir}") from error
 
         payload = json.dumps(self._state.model_dump(mode="json"), ensure_ascii=False, indent=2)
-        tmp = self._path.with_suffix(".json.tmp")
         try:
-            tmp.write_text(payload, encoding="utf-8")
-            if self._path.exists() and not self._scope:
-                os.replace(self._path, self._path.with_suffix(".json.bak"))
-            os.replace(tmp, self._path)
+            write_json_file(self._path, payload, backup=not self._scope)
         except OSError as error:
             if self._scope:
                 raise unavailable() from error
             raise RelationshipStoreError(f"关系写入失败：{self._path}") from error
-
-    def _quarantine(self) -> None:
-        try:
-            os.replace(self._path, self._path.with_suffix(".json.corrupt"))
-        except OSError:
-            pass  # 隔离失败也继续：回退初值运行（保守降级）
 
     def _fallback_to_backup_or_initial(self) -> None:
         """主文件缺失/损坏后：备份可用则恢复备份，否则回退初值。"""

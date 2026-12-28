@@ -136,9 +136,3 @@ def get_registry() -> SkillRegistry:
     if _registry is None:
         _registry = build_registry()
     return _registry
-
-
-def reset_registry_cache() -> None:
-    """清空缓存（仅测试用）。"""
-    global _registry
-    _registry = None

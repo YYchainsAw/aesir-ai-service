@@ -85,7 +85,7 @@ def test_voice_step_needs_bearer_and_replays_sql_directive(security, monkeypatch
             calls.append(audio)
             return "原地等我"
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Recognizer)
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", Recognizer)
     golden = Path(__file__).resolve().parents[2] / "data/golden/scoped/agent_step_request.json"
     world = json.loads(golden.read_text(encoding="utf-8"))["world_context"]
     body = payload(security, world_context=world, timing=dict(
@@ -117,7 +117,7 @@ def test_guest_voice_turn_is_scoped_bounded_and_charged_once(security, monkeypat
             calls.append(len(wav))
             return "艾莉，跟我来。"
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", Recognizer)
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", Recognizer)
     client = security.client
     guest = client.post("/v1/scoped/guest/bootstrap",
                         headers={"Authorization": "AesirInstall " + "ac"*32}).json()
@@ -156,7 +156,7 @@ def test_guest_voice_turn_is_scoped_bounded_and_charged_once(security, monkeypat
     with monkeypatch.context() as external:
         external.setenv("AESIR_ASR_BACKEND", "volcengine")
         assert post().status_code == 403
-    from app.api.v1.scoped import _local_decoder
+    from app.api.v1.scoped.speech import _local_decoder
     with _local_decoder:
         busy = post(request_id=str(uuid4()))
         assert busy.status_code == 429
@@ -191,7 +191,7 @@ def test_voice_failure_is_durably_replayed_without_second_asr_call(security, mon
             calls.append(audio)
             raise TranscriptionError("private provider detail")
 
-    monkeypatch.setattr("app.api.v1.scoped.get_transcriber", lambda: Unavailable())
+    monkeypatch.setattr("app.api.v1.scoped.speech.get_transcriber", lambda: Unavailable())
     data = payload(security, timing=json.dumps(dict(capture_age_ms=0, request_age_ms=0,
                    max_snapshot_age_ms=30000, max_request_age_ms=30000)))
     for _ in range(2):

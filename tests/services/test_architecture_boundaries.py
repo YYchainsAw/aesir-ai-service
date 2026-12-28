@@ -15,7 +15,13 @@ def test_services_do_not_import_http_route_modules():
     assert offenders == []
 
 def test_scoped_does_not_call_legacy_route_modules():
-    source = ROOT / "app/api/v1/scoped.py"
-    imports = [n.module for n in ast.walk(ast.parse(source.read_text(encoding="utf-8")))
-               if isinstance(n, ast.ImportFrom)]
-    assert not any((name or "").startswith("app.api.v1") for name in imports)
+    sources = list((ROOT / "app/api/v1/scoped").rglob("*.py"))
+    assert sources
+    for source in sources:
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert node.level <= 1, source
+                assert not (node.module or "").startswith("app.api.v1"), source
+            if isinstance(node, ast.Import):
+                assert not any(alias.name.startswith("app.api.v1") for alias in node.names), source

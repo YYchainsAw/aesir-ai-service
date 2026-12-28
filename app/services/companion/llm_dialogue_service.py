@@ -18,12 +18,12 @@ from app.schemas.companion_dialogue import (
 from app.schemas.world_context import WorldContext
 from app.services.llm.client import LLMClient, LLMClientError
 from app.services.llm.factory import create_llm_client
-from app.services.llm.untrusted_input import untrusted_input_notice, wrap_untrusted_input
+from app.services.llm.untrusted_input import wrap_untrusted_input
 from app.services.companion.profile_repository import CompanionProfile, get_profile
 from app.services.companion.session_memory import DialogueTurn
 from app.services.companion import style_guard
 from app.schemas.memory import MemoryEntry, TopicImpression
-from app.services.skills.tools import ToolResult, run_lookup, tool_menu
+from app.services.skills.tools import ToolResult, run_lookup
 from app.services.companion.prompt_builder import _build_system_prompt
 
 

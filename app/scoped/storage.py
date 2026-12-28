@@ -93,6 +93,23 @@ def append_jsonl(root: str | Path, filename: str, line: str) -> None:
             time.sleep(0.05 * (attempt + 1))
 
 
+def write_json_file(path: Path, payload: str, *, backup: bool) -> None:
+    """Replace a JSON document under the caller's store lock."""
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(payload, encoding="utf-8")
+    if backup and path.exists():
+        os.replace(path, path.with_suffix(".json.bak"))
+    os.replace(tmp, path)
+
+
+def quarantine_json(path: Path) -> None:
+    """Allow recovery even if the damaged document cannot be moved."""
+    try:
+        os.replace(path, path.with_suffix(".json.corrupt"))
+    except OSError:
+        pass
+
+
 def memory_path(scope: NpcScope, root: str | Path | None = None) -> Path:
     return Path(root if root is not None else get_settings().memory_root).joinpath(*scope.path_parts, "memory.json")
 

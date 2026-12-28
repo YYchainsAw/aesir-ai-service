@@ -3,6 +3,7 @@
 import zlib
 from collections.abc import Iterator
 
+from app.services.relationship.policy import get_stage_display_name
 from app.scoped.storage import guarded_commit
 from app.scoped.hooks import final_generation_commit
 from app.scoped.trace import measure_stage, record_trace
@@ -16,14 +17,13 @@ from app.config import get_settings
 from app.services.companion.llm_dialogue_service import LLMCompanionDialogueService, StreamEvent
 from app.services.companion.profile_repository import (
     CompanionProfile,
-    UnknownCompanionError,
     get_registered_profile,
 )
 from app.services.companion.dialogue_signals import record_turn_signal
 from app.services.companion.session_memory import get_session_memory
 from app.services.llm.client import LLMClientError
 from app.services.memory.facts import is_grounded
-from app.services.memory.store import MemoryStore, MemoryStoreError, get_memory_store
+from app.services.memory.store import MemoryStoreError, get_memory_store
 from app.services.memory.retrieval import retrieve, retrieve_impressions
 from app.services.memory.topics import extract_topics, looks_salient
 
@@ -50,7 +50,7 @@ def _prepare_dialogue(request):
 def _complete_reply(request, response, *, profile, stage, memories, impressions, game_id, service=None):
     """Commit only a complete reply; incomplete SSE never calls this helper."""
     response.relationship_stage = stage
-    response.relationship_stage_display = _relationship_stage_display(stage)
+    response.relationship_stage_display = get_stage_display_name(stage)
     _annotate_observability(response, profile,
                             memories=memories, impressions=impressions)
     fields = {name: getattr(service, 'last_' + name, None) if response.source == 'llm' else None for name in (
@@ -227,16 +227,6 @@ def _fallback_reason(error, service):
             return 'invalid_response'
         cause = cause.__cause__
     return 'upstream_error_unspecified'
-
-
-
-
-
-def _relationship_stage_display(stage: str) -> str:
-    """FIX-05：关系阶段中文展示名；空 stage 或故障时返回空字符串。"""
-    from app.services.relationship.policy import get_stage_display_name
-
-    return get_stage_display_name(stage)
 
 
 def _note_runtime(request: CompanionDialogueRequest, response: CompanionDialogueResponse) -> None:

@@ -6,7 +6,7 @@ Schema 和 API 契约。所有解析器现在除文本外，还需接收 UE 能�
 """
 
 from abc import ABC, abstractmethod
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from app.schemas.tactical_order import DEFAULT_CONTEXT, ParseCommandContext, ParseCommandResponse
 
