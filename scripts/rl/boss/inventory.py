@@ -18,6 +18,7 @@ from rl.boss.artifact import EXPECTED_SHA256, MODEL_NAME
 from scripts.rl.boss.release_entry import file_sha256 as digest
 
 ROOT = Path(__file__).resolve().parents[3]
+INFERENCE_REQUIREMENTS = ROOT / "requirements" / "boss-inference.txt"
 
 
 def zip_metadata(path: Path) -> dict:
@@ -49,7 +50,7 @@ def zip_metadata(path: Path) -> dict:
 
 def dependency_inventory() -> list[dict]:
     result = []
-    for line in (ROOT / "requirements-boss-inference.txt").read_text(encoding="utf-8").splitlines():
+    for line in INFERENCE_REQUIREMENTS.read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         name, expected = line.strip().split("==", 1)
@@ -99,7 +100,7 @@ def inventory(model_root: Path) -> dict:
         "scope": "offline_file_and_distribution_inventory",
         "service_commit": commit,
         "inventory_script_sha256": digest(Path(__file__)),
-        "inference_requirements_sha256": digest(ROOT / "requirements-boss-inference.txt"),
+        "inference_requirements_sha256": digest(INFERENCE_REQUIREMENTS),
         "platform": platform.system(), "python_version": platform.python_version(),
         "expected_contract": {"protocol_version": "1.0", "schema_version": SCHEMA_VERSION,
                               "feature_names": list(FEATURE_NAMES), "action_count": ACTION_COUNT,

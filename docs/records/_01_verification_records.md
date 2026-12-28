@@ -525,7 +525,7 @@ Rule是Python模拟器基线，不是UE BT。相同初始seed不保证不同动�
 
 此前 1463→1539 全量回归一直靠人工本地跑、手工记入 CHANGELOG。本轮补最小门禁：新增 `.github/workflows/core-tests.yml`（ubuntu-latest + Python 3.12，push/PR 到 develop-dyh 与 main 触发）。
 
-- 安装：`pip install -r requirements-dev.txt -c requirements-sql-linux-py312.lock`（与 Linux 服务器 3.12.15 实测锁对齐，不引入新依赖）。
+- 安装：`pip install -r requirements/dev.txt -c requirements/sql-linux-py312.lock`（与 Linux 服务器 3.12.15 实测锁对齐，不引入新依赖）。
 - 测试命令即 README「检查改动」原句：`tests/api tests/services tests/schemas tests/scripts tests/rl/boss/test_contract.py tests/scoped tests/persistence -q`。
 - 不配置 secrets：真实 MySQL（`AESIR_TEST_MYSQL_URL_FILE`）、faster-whisper、RL 依赖在 CI 默认环境天然 skip，与本地「无 ML/RL 依赖核心回归」边界一致。
 - 本地同命令复跑：**1532 passed、12 skipped、84.12s**（Windows venv 3.12.7）。skip 项为 faster-whisper 真机冒烟与 RL 门控用例。

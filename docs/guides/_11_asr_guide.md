@@ -22,7 +22,7 @@ AESIR_ASR_MAX_AUDIO_SECONDS=30
 
 `AESIR_ASR_MODEL` 也可填写完整本地模型目录，从而避免首次运行联网下载。本机已配置为现有缓存快照目录；该绝对路径不适用于另一台服务器。远程部署时应在目标机器预置同一模型，并记录模型来源及快照版本。
 
-语音可选依赖见 `requirements-ml.txt`；核心 API 不要求加载语音模型。本地单进程 JSON 开发配置还需 `AESIR_COORDINATION_BACKEND=memory`。生产身份、SQL、Redis 和 HTTPS 按发布方案单独配置，不能将开发配置直接当作生产发布。
+语音可选依赖见 `requirements/ml.txt`；核心 API 不要求加载语音模型。本地单进程 JSON 开发配置还需 `AESIR_COORDINATION_BACKEND=memory`。生产身份、SQL、Redis 和 HTTPS 按发布方案单独配置，不能将开发配置直接当作生产发布。
 
 ## 先验证真实转写
 
@@ -42,7 +42,7 @@ AESIR_ASR_MAX_AUDIO_SECONDS=30
 
 ### V 键对话先转写，确认后再发送
 
-UE 提交 `4e8fc45` 的 V 键在 Windows SAPI 完成听写后只发送文字。服务端无法从文字还原录音。要使用服务端识别，保留采集的 PCM，封装成 16 kHz、单声道、16 位 PCM WAV。服务端安装 `requirements-ml.txt` 并启用 `faster_whisper`，中文输出由 OpenCC 转为简体。未安装 OpenCC 时保留模型原文。
+UE 提交 `4e8fc45` 的 V 键在 Windows SAPI 完成听写后只发送文字。服务端无法从文字还原录音。要使用服务端识别，保留采集的 PCM，封装成 16 kHz、单声道、16 位 PCM WAV。服务端安装 `requirements/ml.txt` 并启用 `faster_whisper`，中文输出由 OpenCC 转为简体。未安装 OpenCC 时保留模型原文。
 
 1. 复用当前身份和已绑定的局，向 `POST /v1/scoped/speech/transcribe` 提交 multipart。使用与下方语音对话相同的认证头，携带 `audio`、`protocol_version=0.4`、`request_id`、`save_id`、`service_instance_id`、`companion_id`、`run_id`、`run_binding_id`、`memory_epoch` 和 JSON 字符串 `timing`。只需转写时可省略世界快照。
 2. 成功后核对返回的局绑定和请求 ID，丢弃迟到的旧局结果。把 `transcribed_text` 放到可编辑输入框。此步骤不会生成 NPC 回复、更新对话记忆或下发动作。识别失败时允许重录或键入。

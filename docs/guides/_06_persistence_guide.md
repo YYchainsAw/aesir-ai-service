@@ -67,7 +67,7 @@ $env:AESIR_ASR_BACKEND='mock'
 
 ## 1. 环境与配置
 
-项目venv新增SQLAlchemy Core 2.1.6、PyMySQL 1.2.3及其RSA认证依赖，无Redis/MQ/向量数据库。原未提交Linux锁文件保持历史快照；本次SQL增量约束见 `requirements-sql-linux-py312.lock`，可用 `pip install -r requirements-dev.txt -c requirements-sql-linux-py312.lock` 复现新增依赖。MySQL为正式存储目标，SQLite仅在显式测试模式中使用。继续单worker；默认JSON后端和现有开发`.env`保持，不在不知情时切换真实数据。
+项目venv新增SQLAlchemy Core 2.1.6、PyMySQL 1.2.3及其RSA认证依赖，无Redis/MQ/向量数据库。原未提交Linux锁文件保持历史快照；本次SQL增量约束见 `requirements/sql-linux-py312.lock`，可用 `pip install -r requirements/dev.txt -c requirements/sql-linux-py312.lock` 复现新增依赖。MySQL为正式存储目标，SQLite仅在显式测试模式中使用。继续单worker；默认JSON后端和现有开发`.env`保持，不在不知情时切换真实数据。
 
 本轮独立验证实例为 `aesir-ai-dev-mysql84`，MySQL 8.4.13，只监听 `127.0.0.1:13306`；容器限制640MiB、0.75CPU，数据在 `/var/lib/aesir-ai-dev/mysql84`，不会改现有5.7或其他业务。专用dev/test/restore应用库与迁移/运行凭据在 `/etc/aesir-ai/dev`，目录0700、连接文件0600。正式发布应为目标库单独配最小权限账号；本轮验证账号只涉及上述专用项目库，无DDL的运行账号不能读MySQL系统授权表。
 

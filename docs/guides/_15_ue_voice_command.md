@@ -92,7 +92,7 @@ curl.exe -sS -X POST "$env:AESIR_BASE_URL/v1/scoped/agent/step/voice" `
 
 ## 5. 部署与验收
 
-按[部署指南](_07_deployment_guide.md)保留 Bearer、SQL、Redis、HTTPS。服务环境额外安装 `python -m pip install -r requirements-ml.txt`，预置模型目录，按 `deploy/service.env.example` 配置 `AESIR_ASR_BACKEND=faster_whisper`、`AESIR_ASR_MODEL`、`AESIR_ASR_LANGUAGE=zh`、CPU/int8，重启服务。反向代理需允许 multipart 和足够的请求体大小。mock 固定转写会被拒绝。健康检查不能代替一次真实语音请求。
+按[部署指南](_07_deployment_guide.md)保留 Bearer、SQL、Redis、HTTPS。服务环境额外安装 `python -m pip install -r requirements/ml.txt`，预置模型目录，按 `deploy/service.env.example` 配置 `AESIR_ASR_BACKEND=faster_whisper`、`AESIR_ASR_MODEL`、`AESIR_ASR_LANGUAGE=zh`、CPU/int8，重启服务。反向代理需允许 multipart 和足够的请求体大小。mock 固定转写会被拒绝。健康检查不能代替一次真实语音请求。
 
 验收按顺序检查跟随、等待、战斗普攻、立即爆发、否定句、技能冷却、重发相同录音、换局后旧请求和终态回执。记录首次和热请求时延。若首请求超过预算，先在隔离测试局预热，不能执行迟到的旧命令。
 
@@ -112,7 +112,7 @@ git fetch origin
 git switch "$branch"
 git pull --ff-only origin "$branch"
 git rev-parse --short HEAD
-.venv/bin/python -m pip install -r requirements.txt -r requirements-ml.txt
+.venv/bin/python -m pip install -r requirements.txt -r requirements/ml.txt
 .venv/bin/python -m pip check
 ```
 
@@ -129,7 +129,7 @@ git clone --branch "$branch" --single-branch https://github.com/YYchainsAw/aesir
 cd "$release"
 git rev-parse --short HEAD
 python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt -r requirements-ml.txt
+.venv/bin/python -m pip install -r requirements.txt -r requirements/ml.txt
 .venv/bin/python -m pip check
 ```
 

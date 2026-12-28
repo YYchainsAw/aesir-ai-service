@@ -7,9 +7,9 @@
 - 系统 `/usr/bin/python3` 保持原样，不作为本项目解释器。
 - 项目解释器：`/www/wwwroot/aesir-ai-service/.venv/bin/python`，本次固定为 Python 3.12.15；根目录 `.python-version` 是服务器工作区本地设置，未纳入本次文档提交。重建命令显式指定版本。
 - 本机使用已安装的 `/root/.local/bin/uv` 管理独立 Python；不依赖 shell 的激活状态。
-- `requirements.txt` 为 NPC 核心运行依赖，`requirements-dev.txt` 增加现有测试依赖。
-- 服务器工作区的 `requirements-dev-linux-py312.lock` 固定本轮 Linux/Python 3.12 核心开发依赖及传递依赖的版本和分发文件哈希。本次只提交文档，该锁文件仍留在服务器工作区；首次克隆须先从 `requirements-dev.txt` 安装，再按下节命令生成锁。它不覆盖 Windows、本地 Boss、真实 ASR 或 RL 训练。
-- `requirements-ml.txt` 与 `requirements-rl.txt` 仍是可选用途清单；第一步不把语音模型或训练运行库装进核心开发环境。Boss 最小发行依赖在第五步按真实导入清单单独确定。
+- `requirements.txt` 为 NPC 核心运行依赖，`requirements/dev.txt` 增加现有测试依赖。
+- 服务器工作区的 `requirements-dev-linux-py312.lock` 固定本轮 Linux/Python 3.12 核心开发依赖及传递依赖的版本和分发文件哈希。本次只提交文档，该锁文件仍留在服务器工作区；首次克隆须先从 `requirements/dev.txt` 安装，再按下节命令生成锁。它不覆盖 Windows、本地 Boss、真实 ASR 或 RL 训练。
+- `requirements/ml.txt` 与 `requirements/rl.txt` 仍是可选用途清单；第一步不把语音模型或训练运行库装进核心开发环境。Boss 最小发行依赖在第五步按真实导入清单单独确定。
 
 在干净环境重建（已有 `.venv` 时先确认用途，不直接覆盖）：
 
@@ -20,7 +20,7 @@ cd /www/wwwroot/aesir-ai-service
 if test -f requirements-dev-linux-py312.lock; then
     /root/.local/bin/uv pip install --python .venv/bin/python --require-hashes -r requirements-dev-linux-py312.lock
 else
-    /root/.local/bin/uv pip install --python .venv/bin/python -r requirements-dev.txt
+    /root/.local/bin/uv pip install --python .venv/bin/python -r requirements/dev.txt
 fi
 /root/.local/bin/uv pip install --python .venv/bin/python --no-deps -e .
 .venv/bin/python --version
@@ -30,7 +30,7 @@ fi
 首次克隆或明确更新依赖时生成锁文件，并复跑核心测试。无既有锁文件的首次解析只固定清单中的直接依赖，不能据此保证传递依赖与本轮记录完全相同：
 
 ```bash
-/root/.local/bin/uv pip compile requirements-dev.txt --python .venv/bin/python --generate-hashes --output-file requirements-dev-linux-py312.lock
+/root/.local/bin/uv pip compile requirements/dev.txt --python .venv/bin/python --generate-hashes --output-file requirements-dev-linux-py312.lock
 ```
 
 ## PyCharm 远程解释器
